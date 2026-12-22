@@ -21,6 +21,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pomobell"]
 
+[tool.uv]
+# discord.py 2.7.1 holds PyNaCl below 1.6, which carries CVE-2025-69277. Its next version allows 1.6.
+override-dependencies = ["PyNaCl>=1.6.2,<1.7"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
