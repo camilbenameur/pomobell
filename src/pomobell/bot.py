@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from collections import defaultdict
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 
 import discord
 from discord import app_commands
@@ -56,20 +56,44 @@ class Pomobell(discord.Client):
 
     async def on_ready(self) -> None:
         """Runs at every new session, so also after a long disconnection."""
-        for timer in self.engine.timers():
-            guild = self.get_guild(timer.guild_id)
-            if guild is None or guild.unavailable:
-                log.warning("server %s of timer %s is out of reach", timer.guild_id, timer)
-                continue
-            channel = guild.get_channel(timer.channel_id)
-            if channel is None:
-                self.engine.delete(timer.channel_id)
-                continue
-            self.engine.sync(timer.channel_id, people_in(channel))
+        for guild in self.guilds:
+            if not guild.unavailable:
+                await self._sync(guild)
         if not self._ticking:
             self._ticking = True
             self._spawn(self._tick())
         log.info("ready as %s in %d servers", self.user, len(self.guilds))
+
+    async def on_guild_unavailable(self, guild: discord.Guild) -> None:
+        # discord.py would keep the people who leave during the outage, and their timer would
+        # never stop. Discord sends the whole list again when the server comes back.
+        if guild.unavailable:  # it may already be back
+            guild._voice_states.clear()
+
+    async def on_guild_available(self, guild: discord.Guild) -> None:
+        """The server comes back after an outage, in which people may have moved."""
+        await self._sync(guild)
+
+    async def _sync(self, guild: discord.Guild) -> None:
+        for timer in self.engine.timers():
+            channel_id = timer.channel_id
+            if timer.guild_id != guild.id or self.engine.timer(channel_id) is None:
+                continue
+            channel = guild.get_channel(channel_id)
+            if channel is not None:
+                self.engine.sync(channel_id, people_in(channel))
+            elif await self._is_deleted(channel_id):
+                self._forget_channel(channel_id)
+
+    async def _is_deleted(self, channel_id: int) -> bool:
+        """False for a channel that the bot has only lost the right to see."""
+        try:
+            await self.fetch_channel(channel_id)
+        except discord.NotFound:
+            return True
+        except discord.HTTPException as error:
+            log.warning("channel %s is out of reach: %s", channel_id, error)
+        return False
 
     async def on_voice_state_update(
         self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
@@ -82,8 +106,11 @@ class Pomobell(discord.Client):
             self.publish(self.engine.join(after.channel.id, member.id, people_in(after.channel)))
 
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
-        if self.engine.timer(channel.id):
-            self.engine.delete(channel.id)
+        self._forget_channel(channel.id)
+
+    def _forget_channel(self, channel_id: int) -> None:
+        if self.engine.timer(channel_id):
+            self.engine.delete(channel_id)
 
     async def on_guild_remove(self, guild: discord.Guild) -> None:
         self.engine.forget_guild(guild.id)
@@ -107,7 +134,7 @@ class Pomobell(discord.Client):
             return
         log.info("channel %s: %s", channel.id, change.phase or "stopped")
         self._spawn(self._post_card(channel, change, card.mentions(change)))
-        self._spawn(self._ring(channel, change))
+        self._spawn(self._ring(channel, change, lambda: self.engine.is_current(change)))
         for user_id in change.absent:
             self._spawn(self._remove(channel, user_id))
 
@@ -127,30 +154,43 @@ class Pomobell(discord.Client):
         async with self._cards[channel.id]:
             if not self.engine.is_current(change):
                 return
-            timer = change.timer
+            buttons = Controls(change.timer)
             message = await channel.send(
                 text,
-                embed=card.embed(timer, change.phase, change.people - change.absent),
-                view=Controls(timer),
+                embed=card.embed(change.timer, change.phase, change.people - change.absent),
+                view=buttons,
                 allowed_mentions=discord.AllowedMentions(users=True),
             )
-            previous = self.engine.timer(channel.id)
+            buttons.stop()  # the view registered at startup answers: do not keep one per card
+            timer = self.engine.timer(channel.id)
+            if timer is None:  # deleted while the card was on its way
+                await self._delete_card(channel, message.id)
+                return
             self.engine.set_card(channel.id, message.id)
-            if previous is not None:
-                await self.delete_card(channel, previous.card_id)
+            await self._delete_card(channel, timer.card_id)
 
-    async def delete_card(self, channel: discord.VoiceChannel, card_id: int | None) -> None:
+    async def remove_timer(self, channel: discord.VoiceChannel) -> None:
+        change = self.engine.stop(channel.id)
+        timer = self.engine.timer(channel.id)
+        self.engine.delete(channel.id)
+        if change is not None:  # clear the status of the channel
+            self._spawn(self._ring(channel, change, lambda: self.engine.timer(channel.id) is None))
+        await self._delete_card(channel, timer.card_id)
+
+    async def _delete_card(self, channel: discord.VoiceChannel, card_id: int | None) -> None:
         if card_id is None:
             return
         with contextlib.suppress(discord.NotFound):
             await channel.get_partial_message(card_id).delete()
 
-    async def _ring(self, channel: discord.VoiceChannel, change: Change) -> None:
+    async def _ring(
+        self, channel: discord.VoiceChannel, change: Change, still_wanted: Callable[[], bool]
+    ) -> None:
         timer, phase = change.timer, change.phase
         status = card.status(timer.schedule, phase) if phase else None
         if timer.chime and change.people - change.absent:
             sound = sound_of(phase.kind) if phase else None
-            await self.bell.visit(channel, sound, status, lambda: self.engine.is_current(change))
+            await self.bell.visit(channel, sound, status, still_wanted)
         elif channel.permissions_for(channel.guild.me).manage_channels:
             await channel.edit(status=status)
 

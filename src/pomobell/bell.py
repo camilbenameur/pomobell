@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import logging
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
@@ -11,8 +10,6 @@ import discord
 from discord.oggparse import OggStream
 
 from pomobell.schedule import Kind
-
-log = logging.getLogger(__name__)
 
 SOUNDS = Path(__file__).parent / "sounds"
 CONNECT_TIMEOUT = 15

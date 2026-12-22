@@ -41,10 +41,10 @@ def test_focus_is_added_up_by_day(database):
 
 def test_the_leaderboard_is_sorted_limited_and_per_server(database):
     store = Store(database)
-    for user_id, seconds in [(1, 10), (2, 30), (3, 20)]:
+    for user_id, seconds in [(9, 20), (2, 30), (3, 20), (1, 10)]:
         store.add_focus(1, user_id, 0, seconds)
     store.add_focus(2, 4, 0, 99)
-    assert store.leaderboard(1, limit=2) == [(2, 30), (3, 20)]
+    assert store.leaderboard(1, limit=3) == [(2, 30), (3, 20), (9, 20)]
 
 
 def test_forgetting_is_limited_to_its_target(database):

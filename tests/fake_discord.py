@@ -44,8 +44,11 @@ class FakeDiscord:
     commands: list[dict] = field(default_factory=list)
     bot_rights: Permissions = BOT_RIGHTS
     refuse: tuple[str, str] | None = None  # (method, start of path) answered with 403
+    hold: asyncio.Event | None = None  # new messages are answered once it is set
+    down: bool = False  # the server is unavailable when the bot connects
     overwrites: dict[int, list[dict]] = field(default_factory=dict)  # by channel
     rooms: tuple[int, ...] = (ROOM, OTHER_ROOM)
+    hidden: tuple[int, ...] = ()  # channels that exist but that the bot cannot see
     voice: dict[int, int] = field(default_factory=dict)  # member -> channel
     managers: set[int] = field(default_factory=set)
 
@@ -89,7 +92,13 @@ class FakeDiscord:
                     for command in body
                 ]
                 return reply(self.commands)
+            case "GET", ["channels", channel_id]:
+                if int(channel_id) in self.hidden:
+                    return reply({"code": 50001, "message": "Missing Access"}, status=403)
+                return reply({"code": 10003, "message": "Unknown Channel"}, status=404)
             case "POST", ["channels", channel_id, "messages"]:
+                if self.hold:
+                    await self.hold.wait()
                 return reply(self._message(int(channel_id), body))
             case "POST", ["interactions", interaction_id, _, "callback"]:
                 kind = {"id": interaction_id, "type": 2, "response_message_loading": False}
@@ -130,7 +139,8 @@ class FakeDiscord:
                 "application": {"id": str(BOT), "flags": 0},
             },
         )
-        await self.dispatch("GUILD_CREATE", self._guild())
+        if not self.down:
+            await self.dispatch("GUILD_CREATE", self._guild())
 
     async def dispatch(self, event: str, data: dict) -> None:
         await self._socket.send_json({"op": 0, "s": next(self._sequence), "t": event, "d": data})
@@ -146,6 +156,7 @@ class FakeDiscord:
         channels = [self._channel(room, VOICE_CHANNEL) for room in self.rooms]
         return {
             "id": str(SERVER),
+            "unavailable": False,
             "name": "Library",
             "owner_id": str(OWNER),
             "member_count": 5,

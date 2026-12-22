@@ -283,3 +283,101 @@ async def test_the_bot_does_not_count_as_somebody_in_the_room(online):
         await discord.command(MANAGER, "pomodoro show", room=ROOM)
         await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 2)
         assert not bot.engine.timer(ROOM).running
+
+
+# Outages, races and hidden rooms
+
+
+@asynchronous
+async def test_a_server_that_comes_back_after_the_start_keeps_its_timer(online, clock: Clock):
+    async with online(library()) as bot:
+        bot.engine.create(Timer(ROOM, SERVER, chime=False))
+        bot.engine.start(ROOM, {ANA})
+    discord = library(voice={ANA: ROOM}, down=True)
+    async with online(discord) as bot:
+        clock.now += 25 * MINUTE
+        await asyncio.sleep(0.1)
+        assert bot.engine.timer(ROOM).running
+        await discord.dispatch("GUILD_CREATE", discord._guild())
+        await eventually(discord.cards)
+        assert discord.cards()[-1]["embeds"][0]["title"] == "Break"
+
+
+@asynchronous
+async def test_people_who_moved_during_an_outage_are_counted_right(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bot.engine.timer(ROOM).running)
+        await discord.dispatch("GUILD_DELETE", {"id": str(SERVER), "unavailable": True})
+        await eventually(lambda: not bot.get_channel(ROOM).voice_states)
+        discord.voice = {BEN: ROOM}
+        await discord.dispatch("GUILD_CREATE", discord._guild())
+        await eventually(lambda: set(bot.engine._rooms[ROOM].credited_at) == {BEN})
+
+
+@asynchronous
+async def test_a_channel_the_bot_can_no_longer_see_keeps_its_timer(online):
+    async with online(library()) as bot:
+        bot.engine.create(Timer(ROOM, SERVER))
+    async with online(library(rooms=(OTHER_ROOM,), hidden=(ROOM,))) as bot:
+        assert [timer.channel_id for timer in bot.engine.timers()] == [ROOM]
+
+
+@asynchronous
+async def test_a_timer_deleted_while_its_card_is_posted_leaves_no_card(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await discord.command(MANAGER, "timer delete", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+        discord.hold.set()
+        await eventually(lambda: len(discord.sent("DELETE", f"/channels/{ROOM}/messages/")) == 2)
+        deleted = {call.path for call in discord.sent("DELETE", f"/channels/{ROOM}/messages/")}
+        assert len(deleted) == 2
+
+
+@asynchronous
+async def test_deleting_a_running_timer_clears_the_channel_status(online):
+    rights = Permissions(BOT_RIGHTS.value | Permissions(manage_channels=True).value)
+    discord = library(voice={ANA: ROOM}, bot_rights=rights)
+    async with online(discord):
+        await create_timer(discord)
+        await discord.click(ANA, "start")
+        status = f"/channels/{ROOM}/voice-status"
+        await eventually(lambda: discord.sent("PUT", status))
+        assert discord.sent("PUT", status)[0].body == {"status": "Focus, round 1 of 4 (25 min)"}
+        await discord.command(MANAGER, "timer delete", room=ROOM)
+        await eventually(lambda: len(discord.sent("PUT", status)) == 2)
+        assert discord.sent("PUT", status)[1].body == {"status": None}
+
+
+@asynchronous
+async def test_a_hidden_room_tells_nothing(online):
+    deny = str(Permissions(view_channel=True).value)
+    everyone = {"id": str(SERVER), "type": 0, "allow": "0", "deny": deny}
+    the_bot = {"id": str(BOT), "type": 1, "allow": deny, "deny": "0"}
+    ben = {"id": str(BEN), "type": 1, "allow": deny, "deny": "0"}
+    discord = library(voice={BEN: ROOM}, overwrites={ROOM: [everyone, the_bot, ben]})
+    async with online(discord) as bot:
+        bot.engine.create(Timer(ROOM, SERVER))
+        await discord.command(ANA, "pomodoro show", room=ROOM)
+        await eventually(discord.answers)
+        assert discord.answers() == ["You cannot see that channel."]
+
+
+@asynchronous
+async def test_the_cards_of_the_past_are_not_kept_in_memory(online, clock: Clock):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.click(ANA, "start")
+        for count in range(2, 6):
+            await eventually(lambda count=count: len(discord.cards()) == count)
+            clock.now = bot.engine.phase(ROOM).ends_at
+        await eventually(lambda: len(discord.cards()) == 6)
+        await eventually(lambda: len(bot.persistent_views) == 1)

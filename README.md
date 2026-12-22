@@ -8,7 +8,7 @@
 - **A live card.** One message in the chat of the voice channel shows the phase, the countdown and who is there, with Start and Stop buttons. Members are mentioned when the phase changes.
 - **Several rooms per server**, each with its own durations.
 - **Focus statistics.** Only the time spent in the room during focus phases counts. Totals per member and a leaderboard.
-- **Presence check**, off by default: members who give no sign of life for some rounds are warned, then removed from the room.
+- **Presence check**, off by default: members who give no sign of life are warned, then removed from the room.
 - **Few permissions.** No Administrator, no privileged intent: the bot cannot read messages.
 
 ## Run it
@@ -16,17 +16,24 @@
 You need a Discord application, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later. FFmpeg is not needed.
 
 1. In the [developer portal](https://discord.com/developers/applications), create an application, then copy the token from **Bot > Reset Token**.
-2. Put the token in `.env`:
+2. Get the code:
 
    ```bash
    git clone https://github.com/camilbenameur/pomobell && cd pomobell
-   cp .env.example .env   # then fill DISCORD_TOKEN
+   cp .env.example .env
    ```
 
-3. Start the bot, with uv or with Docker:
+   Open `.env` and write the token after `DISCORD_TOKEN=`.
+
+3. Start the bot, with uv:
 
    ```bash
    uv run --env-file .env pomobell
+   ```
+
+   or with Docker:
+
+   ```bash
    docker compose up -d
    ```
 
@@ -45,10 +52,10 @@ You need a Discord application, [uv](https://docs.astral.sh/uv/) and Python 3.12
 | `/timer create` | Manage Channels | Give a voice channel its timer |
 | `/timer edit` | Manage Channels | Change the settings; new durations restart the cycle |
 | `/timer delete` | Manage Channels | Remove the timer; focus statistics are kept |
-| `/pomodoro start`, `stop` | People in the room | Same as the buttons of the card |
+| `/pomodoro start`, `stop` | People in the room, Manage Channels | Same as the buttons of the card |
 | `/pomodoro show` | Everyone | Show a timer, to you only |
 | `/focus stats` | Everyone | Focus time of a member, last 7 days and total |
-| `/focus leaderboard` | Everyone | The ten members who focused the most |
+| `/focus leaderboard` | Everyone | Top ten of the last 7 days, or of all time |
 | `/focus forget` | Everyone | Erase your own focus time in the server |
 
 Settings of `/timer create` and `/timer edit`:
@@ -60,7 +67,7 @@ Settings of `/timer create` and `/timer edit`:
 | `auto_start` | on | Start when somebody enters the empty room |
 | `chime` | on | Join the room and ring |
 | `ping` | on | Mention the people in the room |
-| `presence_rounds` | 0 | Full rounds without a sign of life before a member is removed; 0 for never |
+| `presence_rounds` | 0 | Rounds without a sign of life before a warning; the member is removed one round later. 0 for never |
 | `room` | your channel | The voice channel |
 
 ## How it works
@@ -93,12 +100,13 @@ With `chime` off the bot does not enter the room, and Discord then asks for Mana
 
 ## Data
 
-The database holds the settings of the timers and, for each member, the number of focus seconds per day. No names, no messages. `/focus forget` erases a member's data in a server, and removing the bot from a server erases everything about it.
+The database holds the settings of the timers and, for each member, the number of focus seconds per day. No names, no messages. `/focus forget` erases a member's data in a server, and removing the bot from a server erases everything about it, provided that the bot is running at that moment.
 
 ## Limits
 
 - A bot has one voice connection per server: when several rooms change phase at the same second, they ring one after the other.
 - If the bot crashes, the focus time of the phase in progress is lost, up to one phase per member. A normal stop loses nothing.
+- While the bot is cut off from Discord, members are assumed to stay where they were.
 - Days are UTC days.
 - One process, one SQLite file. No sharding, which Discord requires from 2,500 servers.
 - English only.

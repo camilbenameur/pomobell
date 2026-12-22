@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 
-from pomobell.schedule import Kind, Phase
+from pomobell.schedule import Phase
 from pomobell.store import DAY, Store, Timer
 
 
@@ -27,6 +27,8 @@ class Occupancy:
 
     credited_at: dict[int, int] = field(default_factory=dict)  # focus time is stored up to there
     seen_in: dict[int, int] = field(default_factory=dict)  # round of the last sign of life
+    warned: frozenset[int] = frozenset()  # told in the last announcement that they may leave
+    known: bool = True  # False from the start of the bot until Discord tells who is there
 
 
 class Engine:
@@ -34,7 +36,7 @@ class Engine:
         self._store = store
         self._clock = clock
         self._timers = {timer.channel_id: timer for timer in store.timers()}
-        self._rooms = {channel_id: Occupancy() for channel_id in self._timers}
+        self._rooms = {channel_id: Occupancy(known=False) for channel_id in self._timers}
 
     def now(self) -> int:
         return int(self._clock())
@@ -128,6 +130,8 @@ class Engine:
         changes = []
         for timer in self.timers():
             phase = timer.phase_at(now)
+            if not self._rooms[timer.channel_id].known:
+                continue
             if phase is not None and phase.number > timer.announced:
                 changes.append(self._advance(timer, phase, now))
         return changes
@@ -142,6 +146,7 @@ class Engine:
     def sync(self, channel_id: int, people: Collection[int]) -> None:
         """Take the real content of the room, after a connection to Discord."""
         timer, room = self._timers[channel_id], self._rooms[channel_id]
+        room.known = True
         if not timer.running:
             return
         for user_id in set(room.credited_at) - set(people):
@@ -199,10 +204,11 @@ class Engine:
         room = self._rooms[timer.channel_id]
         absent = at_risk = frozenset()
         if timer.presence_rounds > 0:
-            silent = {user_id: phase.round - seen_in for user_id, seen_in in room.seen_in.items()}
-            if phase.kind is Kind.FOCUS:
-                absent = frozenset(u for u, n in silent.items() if n > timer.presence_rounds)
-            at_risk = frozenset(u for u, n in silent.items() if n >= timer.presence_rounds) - absent
+            limit = phase.round - timer.presence_rounds
+            absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
+            at_risk = frozenset(u for u, seen_in in room.seen_in.items() if seen_in <= limit)
+            at_risk -= absent
+        room.warned = at_risk
         people = frozenset(room.credited_at)
         if people == absent:  # nobody left, or nobody at all
             return self._end(timer, absent)

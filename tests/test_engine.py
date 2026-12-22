@@ -5,7 +5,7 @@ import pytest
 from conftest import ROOM, SCHEDULE, SERVER
 from pomobell.engine import Engine
 from pomobell.schedule import Kind
-from pomobell.store import Store, Timer
+from pomobell.store import DAY, Store, Timer
 
 ANA, BEN, CAT = 101, 102, 103
 
@@ -229,9 +229,8 @@ def test_turning_the_rule_on_counts_from_that_moment(engine, clock, make_timer):
 def test_a_room_where_everybody_is_absent_stops(engine, clock, make_timer):
     make_timer(presence_rounds=1)
     engine.start(ROOM, {ANA})
-    clock.now += 2 * (SCHEDULE.focus + SCHEDULE.short_break) + 60
-    (change,) = engine.tick()
-    assert (change.phase, change.absent) == (None, {ANA})
+    assert rounds_until_removed(engine, clock, ANA) == 2
+    assert not engine.timer(ROOM).running
 
 
 def test_a_sign_of_life_from_outside_the_room_is_refused(engine, make_timer):
@@ -292,3 +291,93 @@ def test_a_change_is_outdated_once_the_timer_moves_on(engine, clock, make_timer)
     assert (engine.is_current(first), engine.is_current(second)) == (False, True)
     engine.delete(ROOM)
     assert not engine.is_current(second)
+
+
+# Freezes, restarts and repeated events
+
+
+def test_nobody_leaves_without_a_warning_even_after_a_freeze(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA})
+    clock.now += SCHEDULE.cycle  # the focus phase of the third round, all others missed
+    (change,) = engine.tick()
+    assert (change.absent, change.at_risk) == (set(), {ANA})
+    clock.now = change.phase.ends_at
+    (change,) = engine.tick()
+    assert ANA in change.absent | change.at_risk
+
+
+def test_a_room_whose_content_is_unknown_is_not_taken_for_empty(
+    engine, clock, database, make_timer
+):
+    make_timer()
+    engine.start(ROOM, {ANA})
+    restarted = Engine(Store(database), clock)
+    clock.now += 100
+    assert restarted.tick() == []
+    assert restarted.timer(ROOM).running
+    restarted.sync(ROOM, {ANA})
+    assert restarted.tick()[0].phase.kind is Kind.BREAK
+
+
+def test_a_new_start_forgets_the_phases_of_the_previous_one(engine, clock, make_timer):
+    make_timer()
+    engine.start(ROOM, {ANA})
+    clock.now += 225
+    engine.tick()
+    assert engine.stop(ROOM).people == {ANA}
+    engine.start(ROOM, {ANA})
+    clock.now += 100
+    assert engine.tick()[0].phase.number == 1
+
+
+def test_coming_back_is_a_sign_of_life(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    engine.leave(ROOM, ANA)
+    for _ in range(3):
+        clock.now = engine.phase(ROOM).ends_at
+        engine.tick()
+        engine.here(ROOM, BEN)
+    engine.join(ROOM, ANA, {ANA, BEN})
+    clock.now = engine.phase(ROOM).ends_at
+    (change,) = engine.tick()
+    assert ANA not in change.absent
+
+
+def test_a_member_announced_twice_keeps_the_time_and_the_round_of_arrival(
+    engine, clock, make_timer
+):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA})
+    clock.now += 30
+    engine.join(ROOM, ANA, {ANA})
+    clock.now += 70
+    engine.tick()
+    assert focus_of(engine, ANA) == 100
+    clock.now += 20
+    engine.tick()
+    engine.join(ROOM, ANA, {ANA})
+    clock.now += 100
+    assert engine.tick()[0].at_risk == {ANA}
+
+
+def test_focus_is_booked_on_the_day_of_its_phase(engine, clock, make_timer):
+    make_timer()
+    clock.now = 20 * DAY - 105
+    engine.start(ROOM, {ANA})
+    clock.now += 100
+    engine.tick()
+    clock.now += 60  # past midnight: 40 s of the second focus phase
+    engine.tick()
+    assert engine.focus_of(SERVER, ANA, days=1) == 40
+    assert engine.focus_of(SERVER, ANA, days=2) == 140
+
+
+def test_a_week_is_seven_days_today_included(engine, clock):
+    today = clock.now // DAY
+    for age in range(10):
+        engine._store.add_focus(SERVER, ANA, (today - age) * DAY, 1)
+    assert engine.focus_of(SERVER, ANA, days=7) == 7
+    assert engine.leaderboard(SERVER, days=7) == [(ANA, 7)]
+    assert engine.focus_of(SERVER, ANA) == 10

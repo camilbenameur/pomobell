@@ -51,7 +51,7 @@ class Timer:
     auto_start: bool = True  # start when somebody enters the empty room
     chime: bool = True  # join the room and ring at every phase change
     ping: bool = True  # mention the people in the room at every phase change
-    presence_rounds: int = 0  # rounds without a sign of life before leaving the room, 0 for never
+    presence_rounds: int = 0  # rounds without a sign of life before a warning, 0 for never
     started_at: int | None = None  # None while the timer is stopped
     announced: int = 0  # number of the last phase announced in the channel
     card_id: int | None = None  # message showing the state of the timer

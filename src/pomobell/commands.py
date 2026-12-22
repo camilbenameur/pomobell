@@ -36,7 +36,7 @@ SETTINGS = {
     "auto_start": "Start when somebody enters the empty room",
     "chime": "Join the room and ring at every phase change",
     "ping": "Mention the people in the room at every phase change",
-    "presence_rounds": "Remove members after this many rounds without a sign of life (0: never)",
+    "presence_rounds": "Rounds without a sign of life before a warning, then removal (0: never)",
     "room": "Voice channel (default: the one you are in)",
 }
 
@@ -69,6 +69,8 @@ def people_in(room: discord.VoiceChannel) -> set[int]:
 
 def pick_room(interaction: Interaction, room: discord.VoiceChannel | None) -> discord.VoiceChannel:
     """The room given, else the one the member is in, else the one whose chat is used."""
+    if room is not None and not room.permissions_for(interaction.user).view_channel:
+        raise Refusal("You cannot see that channel.")
     voice = interaction.user.voice
     for candidate in (room, voice and voice.channel, interaction.channel):
         if isinstance(candidate, discord.VoiceChannel):
@@ -144,16 +146,16 @@ class Controls(discord.ui.View):
         if timer is None:  # registered once at startup, to receive the clicks on every card
             return
         if timer.running:
-            self.remove_item(self.start)
+            self.remove_item(self.start_button)
         else:
-            self.remove_item(self.stop)
+            self.remove_item(self.stop_button)
         if not timer.running or timer.presence_rounds == 0:
-            self.remove_item(self.here)
+            self.remove_item(self.here_button)
 
     @discord.ui.button(
         label="I'm here", style=discord.ButtonStyle.primary, custom_id="pomobell:here"
     )
-    async def here(self, interaction: Interaction, _: discord.ui.Button) -> None:
+    async def here_button(self, interaction: Interaction, _: discord.ui.Button) -> None:
         if not interaction.client.engine.timer(interaction.channel_id):
             raise Refusal("This timer no longer exists.")
         if not interaction.client.engine.here(interaction.channel_id, interaction.user.id):
@@ -161,12 +163,12 @@ class Controls(discord.ui.View):
         await answer(interaction, "Noted, you keep your seat.")
 
     @discord.ui.button(label="Start", style=discord.ButtonStyle.success, custom_id="pomobell:start")
-    async def start(self, interaction: Interaction, _: discord.ui.Button) -> None:
+    async def start_button(self, interaction: Interaction, _: discord.ui.Button) -> None:
         start(interaction, pick_room(interaction, interaction.channel))
         await interaction.response.defer()
 
     @discord.ui.button(label="Stop", style=discord.ButtonStyle.secondary, custom_id="pomobell:stop")
-    async def stop(self, interaction: Interaction, _: discord.ui.Button) -> None:
+    async def stop_button(self, interaction: Interaction, _: discord.ui.Button) -> None:
         stop(interaction, pick_room(interaction, interaction.channel))
         await interaction.response.defer()
 
@@ -268,10 +270,9 @@ class TimerCommands(app_commands.Group):
     ) -> None:
         room = pick_room(interaction, room)
         require_manager(interaction, room)
-        timer = timer_in(interaction, room)
-        interaction.client.engine.delete(room.id)
+        timer_in(interaction, room)
         await answer(interaction, f"Timer removed from {room.mention}.")
-        await interaction.client.delete_card(room, timer.card_id)
+        await interaction.client.remove_timer(room)
 
 
 @app_commands.guild_only()
