@@ -1,0 +1,34 @@
+[project]
+name = "pomobell"
+version = "0.1.0"
+description = "Discord bot that runs Pomodoro timers in voice channels: a bell at every phase change, a live card, focus statistics."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = ["discord.py[voice]>=2.7.1,<3"]
+
+[project.scripts]
+pomobell = "pomobell.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=9.2.0", "ruff>=0.17.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pomobell"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
