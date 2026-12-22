@@ -1,3 +1,118 @@
 # pomobell
 
-Discord bot that runs Pomodoro timers in voice channels. Work in progress.
+[![ci](https://github.com/camilbenameur/pomobell/actions/workflows/ci.yml/badge.svg)](https://github.com/camilbenameur/pomobell/actions/workflows/ci.yml)
+
+**Pomodoro timers for Discord voice channels.** Give a voice channel a timer: it starts when somebody walks in, rings at every phase change, and stops when the room is empty.
+
+- **A bell in the room.** The bot joins the voice channel, rings, sets the channel status ("Focus, round 2 of 4 (25 min)") and leaves.
+- **A live card.** One message in the chat of the voice channel shows the phase, the countdown and who is there, with Start and Stop buttons. Members are mentioned when the phase changes.
+- **Several rooms per server**, each with its own durations.
+- **Focus statistics.** Only the time spent in the room during focus phases counts. Totals per member and a leaderboard.
+- **Presence check**, off by default: members who give no sign of life for some rounds are warned, then removed from the room.
+- **Few permissions.** No Administrator, no privileged intent: the bot cannot read messages.
+
+## Run it
+
+You need a Discord application, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later. FFmpeg is not needed.
+
+1. In the [developer portal](https://discord.com/developers/applications), create an application, then copy the token from **Bot > Reset Token**.
+2. Put the token in `.env`:
+
+   ```bash
+   git clone https://github.com/camilbenameur/pomobell && cd pomobell
+   cp .env.example .env   # then fill DISCORD_TOKEN
+   ```
+
+3. Start the bot, with uv or with Docker:
+
+   ```bash
+   uv run --env-file .env pomobell
+   docker compose up -d
+   ```
+
+4. Invite it with this link, after replacing `APPLICATION_ID`:
+
+   ```
+   https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=281474996653056
+   ```
+
+5. In your server, join a voice channel and type `/timer create`.
+
+## Commands
+
+| Command | Who | What it does |
+|---|---|---|
+| `/timer create` | Manage Channels | Give a voice channel its timer |
+| `/timer edit` | Manage Channels | Change the settings; new durations restart the cycle |
+| `/timer delete` | Manage Channels | Remove the timer; focus statistics are kept |
+| `/pomodoro start`, `stop` | People in the room | Same as the buttons of the card |
+| `/pomodoro show` | Everyone | Show a timer, to you only |
+| `/focus stats` | Everyone | Focus time of a member, last 7 days and total |
+| `/focus leaderboard` | Everyone | The ten members who focused the most |
+| `/focus forget` | Everyone | Erase your own focus time in the server |
+
+Settings of `/timer create` and `/timer edit`:
+
+| Option | Default | |
+|---|---|---|
+| `focus`, `short_break`, `long_break` | 25, 5, 15 | Minutes |
+| `rounds` | 4 | Focus phases before the long break |
+| `auto_start` | on | Start when somebody enters the empty room |
+| `chime` | on | Join the room and ring |
+| `ping` | on | Mention the people in the room |
+| `presence_rounds` | 0 | Full rounds without a sign of life before a member is removed; 0 for never |
+| `room` | your channel | The voice channel |
+
+## How it works
+
+```
+schedule.py   the arithmetic of a timer: which phase, until when, how much focus
+store.py      SQLite: timers, focus seconds per member and per day
+engine.py     what happens to the timers; synchronous, knows nothing about Discord
+bot.py        the Discord client: events go to the engine, its changes are shown
+commands.py   slash commands, buttons, permission checks
+card.py       every text that members read
+bell.py       joining a voice channel and ringing
+```
+
+- **A running timer is one number**, the second it started. The current phase is computed from it, so timers do not drift, and a bot that restarts lands in the right phase. If the phase has not changed in the meantime, the restart is silent.
+- **The countdown costs nothing.** The card uses Discord's relative timestamps, which each client updates by itself. The bot edits nothing between two phases.
+- **The channel is never renamed.** Discord allows about two renames per ten minutes, which a short break exceeds. The channel status has room for the same information.
+- **The bell is sent as recorded.** The two sounds are stored as Opus packets, the format Discord plays, so nothing is decoded or encoded at run time. `scripts/make_sounds.py` synthesizes them.
+- **The bell waits for the encryption.** Discord voice is end-to-end encrypted: what is sent before the keys are ready is dropped by the listeners, and the first note would be missing.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| View Channel, Send Messages, Embed Links | The card |
+| Connect, Speak, Set Voice Channel Status | The bell and the channel status |
+| Move Members | Only for the presence check |
+
+With `chime` off the bot does not enter the room, and Discord then asks for Manage Channels to set the status. Without that permission, the status is simply left alone.
+
+## Data
+
+The database holds the settings of the timers and, for each member, the number of focus seconds per day. No names, no messages. `/focus forget` erases a member's data in a server, and removing the bot from a server erases everything about it.
+
+## Limits
+
+- A bot has one voice connection per server: when several rooms change phase at the same second, they ring one after the other.
+- If the bot crashes, the focus time of the phase in progress is lost, up to one phase per member. A normal stop loses nothing.
+- Days are UTC days.
+- One process, one SQLite file. No sharding, which Discord requires from 2,500 servers.
+- English only.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+```
+
+The tests run the real discord.py client against a local stand-in for Discord (`tests/fake_discord.py`). Voice connections are outside its reach.
+
+## License
+
+[MIT](LICENSE). The idea comes from the Pomodoro rooms of [LionBot](https://github.com/StudyLions/StudyLion). This is an independent implementation, with none of its code or assets.

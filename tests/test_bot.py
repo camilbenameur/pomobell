@@ -1,0 +1,285 @@
+"""The real discord.py client, against a local stand-in for Discord."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from functools import wraps
+
+import pytest
+import yarl
+from discord import Permissions
+from discord.gateway import DiscordWebSocket
+from discord.http import Route
+
+from conftest import Clock
+from fake_discord import (
+    BOT,
+    BOT_RIGHTS,
+    OTHER_ROOM,
+    ROOM,
+    SERVER,
+    FakeDiscord,
+    eventually,
+)
+from pomobell import bot as bot_module
+from pomobell.bot import Pomobell
+from pomobell.engine import Engine
+from pomobell.store import Store, Timer
+
+ANA, BEN, MANAGER = 101, 102, 103
+MINUTE = 60
+
+
+def asynchronous(test):
+    @wraps(test)
+    def run(**fixtures):
+        asyncio.run(test(**fixtures))
+
+    return run
+
+
+@pytest.fixture
+def discord_at(monkeypatch):
+    def patch(address: str) -> None:
+        monkeypatch.setattr(Route, "BASE", f"http://{address}/api")
+        monkeypatch.setattr(
+            DiscordWebSocket, "DEFAULT_GATEWAY", yarl.URL(f"ws://{address}/gateway")
+        )
+
+    monkeypatch.setattr(bot_module, "TICK_SECONDS", 0.01)
+    return patch
+
+
+@pytest.fixture
+def online(discord_at, database, clock):
+    """Run the bot against a fake Discord. Called again, it restarts on the same database."""
+
+    @asynccontextmanager
+    async def connect(discord: FakeDiscord):
+        async with discord:
+            discord_at(discord.address)
+            bot = Pomobell(Engine(Store(database), clock))
+            bot._connection.guild_ready_timeout = 0.05  # 2 s by default, at every start
+            async with bot:
+                running = asyncio.create_task(bot.start("token"))
+                await eventually(lambda: bot.is_ready() and bot._ticking)
+                yield bot
+            await running
+
+    return connect
+
+
+async def create_timer(discord: FakeDiscord, **options) -> None:
+    """A silent timer, since voice connections are out of reach here."""
+    count = len(discord.cards())
+    options = {"chime": False, "room": ROOM} | options
+    await discord.command(MANAGER, "timer create", **options)
+    await eventually(lambda: len(discord.cards()) > count)
+
+
+def library(**settings) -> FakeDiscord:
+    return FakeDiscord(managers={MANAGER}, **settings)
+
+
+def buttons(message: dict) -> list[str]:
+    return [button["label"] for row in message["components"] for button in row["components"]]
+
+
+@asynchronous
+async def test_a_study_session_from_the_first_member_to_the_last(online, clock: Clock):
+    discord = library()
+    async with online(discord) as bot:
+        await create_timer(discord)
+        assert discord.cards()[-1]["embeds"][0]["title"] == "Timer stopped"
+        assert buttons(discord.cards()[-1]) == ["Start"]
+
+        await discord.move(ANA, ROOM)
+        await eventually(lambda: len(discord.cards()) == 2)
+        card = discord.cards()[-1]
+        assert card["embeds"][0]["title"] == "Focus, round 1 of 4"
+        assert f"<t:{clock.now + 25 * MINUTE}:R>" in card["embeds"][0]["description"]
+        assert buttons(card) == ["Stop"]
+        assert not card.get("content")  # no notification for what the member just did
+
+        await discord.move(BEN, ROOM)
+        await eventually(lambda: BEN in bot.engine._rooms[ROOM].credited_at)
+        clock.now += 25 * MINUTE
+        await eventually(lambda: len(discord.cards()) == 3)
+        card = discord.cards()[-1]
+        assert card["embeds"][0]["title"] == "Break"
+        assert card["content"] == f"<@{ANA}> <@{BEN}>"
+        assert card["allowed_mentions"]["parse"] == ["users"]
+
+        await discord.move(ANA, None)
+        await discord.move(BEN, None)
+        await eventually(lambda: not bot.engine._rooms[ROOM].credited_at)
+        clock.now += 5 * MINUTE
+        await eventually(lambda: len(discord.cards()) == 4)
+        assert discord.cards()[-1]["embeds"][0]["title"] == "Timer stopped"
+
+        # One card at a time: each new one replaced the previous one.
+        await eventually(lambda: len(discord.sent("DELETE", f"/channels/{ROOM}/messages/")) == 3)
+
+        await discord.command(ANA, "focus stats")
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert "25 min in the last 7 days, 25 min in total" in discord.answers()[-1]
+
+
+@asynchronous
+async def test_the_buttons_of_an_old_card_work_after_a_restart(online, clock: Clock):
+    async with online(library()) as bot:
+        discord = library(voice={ANA: ROOM})
+        bot.engine.create(Timer(ROOM, SERVER, chime=False))
+        bot.engine.start(ROOM, {ANA})
+        bot.engine.set_card(ROOM, 555)
+    async with online(discord) as bot:
+        assert discord.cards() == []  # same phase: nothing to announce
+        await discord.click(ANA, "stop")
+        await eventually(lambda: discord.cards())
+        assert not bot.engine.timer(ROOM).running
+        await eventually(lambda: discord.sent("DELETE", f"/channels/{ROOM}/messages/555"))
+
+
+@asynchronous
+async def test_a_silent_member_is_warned_then_removed(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1, ping=False)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        assert buttons(discord.cards()[-1]) == ["I'm here", "Stop"]
+
+        for minutes, count in [(25, 3), (5, 4), (25, 5)]:
+            clock.now += minutes * MINUTE
+            await eventually(lambda count=count: len(discord.cards()) == count)
+        assert discord.cards()[-1]["content"].startswith(f"<@{ANA}> <@{BEN}> Still there?")
+        await discord.click(BEN, "here")
+        await eventually(lambda: discord.answers()[-1:] == ["Noted, you keep your seat."])
+
+        clock.now += 5 * MINUTE
+        await eventually(lambda: discord.sent("PATCH", f"/guilds/{SERVER}/members/"))
+        (removal,) = discord.sent("PATCH", f"/guilds/{SERVER}/members/")
+        assert removal.path.endswith(f"/{ANA}")
+        assert removal.body == {"channel_id": None}
+        assert bot.engine.timer(ROOM).running
+
+
+# Rights
+
+
+@asynchronous
+async def test_a_member_without_the_permission_cannot_set_up_a_timer(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        for command in ("create", "edit", "delete"):
+            await discord.command(ANA, f"timer {command}", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 3)
+        assert all("You need the Manage Channels permission" in text for text in discord.answers())
+        assert bot.engine.timers() == []
+
+
+@asynchronous
+async def test_managing_one_channel_gives_no_right_on_another(online):
+    allow = Permissions(manage_channels=True)
+    own = {"id": str(ANA), "type": 1, "allow": str(allow.value), "deny": "0"}
+    discord = library(overwrites={ROOM: [own]})
+    async with online(discord) as bot:
+        await discord.command(ANA, "timer create", typed_in=ROOM, room=OTHER_ROOM)
+        await eventually(lambda: discord.answers())
+        assert "You need the Manage Channels permission" in discord.answers()[-1]
+        assert bot.engine.timers() == []
+        await discord.command(ANA, "timer create", chime=False, room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM))
+
+
+@asynchronous
+async def test_the_timer_belongs_to_the_people_in_the_room(online):
+    discord = library(voice={ANA: ROOM, BEN: OTHER_ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.click(BEN, "start")
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert discord.answers()[-1] == f"Join <#{ROOM}> first."
+        await discord.click(ANA, "start")
+        await eventually(lambda: bot.engine.timer(ROOM).running)
+        await discord.click(BEN, "stop")
+        await eventually(lambda: len(discord.answers()) == 3)
+        assert bot.engine.timer(ROOM).running
+
+
+@asynchronous
+async def test_the_permissions_the_bot_lacks_are_named(online):
+    rights = Permissions(BOT_RIGHTS.value & ~Permissions(speak=True, move_members=True).value)
+    everyone_speaks = [{"id": str(SERVER), "type": 0, "allow": "0", "deny": str(1 << 21)}]
+    discord = library(bot_rights=rights, overwrites={ROOM: everyone_speaks})
+    async with online(discord) as bot:
+        await discord.command(MANAGER, "timer create", room=ROOM, presence_rounds=2)
+        await eventually(lambda: discord.answers())
+        assert discord.answers()[-1].endswith(": Speak, Move Members.")
+        assert bot.engine.timers() == []
+
+
+# Trouble
+
+
+@asynchronous
+async def test_a_card_that_cannot_be_posted_does_not_stop_the_timer(online, clock: Clock):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.refuse = ("POST", f"/channels/{ROOM}/messages")
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        discord.refuse = None
+        clock.now += 25 * MINUTE
+        await eventually(lambda: len(discord.cards()) == 3)
+        assert bot.engine.timer(ROOM).card_id is not None
+
+
+@asynchronous
+async def test_a_timer_goes_away_with_its_channel(online):
+    discord = library()
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.dispatch("CHANNEL_DELETE", discord._channel(ROOM, 2))
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+
+
+@asynchronous
+async def test_a_channel_deleted_while_the_bot_was_down(online):
+    async with online(library()) as bot:
+        bot.engine.create(Timer(ROOM, SERVER))
+    async with online(library(rooms=(OTHER_ROOM,))) as bot:
+        assert bot.engine.timers() == []
+
+
+@asynchronous
+async def test_leaving_a_server_erases_its_data(online, database):
+    discord = library()
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.dispatch("GUILD_DELETE", {"id": str(SERVER)})
+        await eventually(lambda: bot.engine.timers() == [])
+    assert Store(database).timers() == []
+
+
+@asynchronous
+async def test_a_discord_outage_erases_nothing(online):
+    discord = library()
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.dispatch("GUILD_DELETE", {"id": str(SERVER), "unavailable": True})
+        await discord.dispatch("GUILD_CREATE", discord._guild())
+        await discord.move(ANA, ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM).running)
+
+
+@asynchronous
+async def test_the_bot_does_not_count_as_somebody_in_the_room(online):
+    discord = library()
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.move(BOT, ROOM)
+        await discord.move(ANA, OTHER_ROOM)
+        await discord.command(MANAGER, "pomodoro show", room=ROOM)
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 2)
+        assert not bot.engine.timer(ROOM).running

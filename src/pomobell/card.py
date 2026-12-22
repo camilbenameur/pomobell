@@ -9,7 +9,7 @@ from pomobell.schedule import MINUTE, Kind, Phase, Schedule
 from pomobell.store import Timer
 
 HOUR = 60 * MINUTE
-MAX_MENTIONS = 50  # a message holds 2000 characters, a mention takes up to 23
+MAX_MENTIONS = 40  # per line: two lines of mentions must fit in 2000 characters
 MAX_NAMES = 20
 COLOURS = {
     Kind.FOCUS: discord.Colour.from_rgb(214, 69, 65),
