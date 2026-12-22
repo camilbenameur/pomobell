@@ -6,7 +6,12 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dependencies = ["discord.py[voice]>=2.7.1,<3"]
+dependencies = [
+    "discord.py[voice]>=2.7.1,<3",
+    # From 0.2 on, davey no longer derives the voice keys by itself and discord.py 2.7.1 does not
+    # ask for them: the bell is silent. https://github.com/Rapptz/discord.py/pull/10548
+    "davey>=0.1.7,<0.2",
+]
 
 [project.scripts]
 pomobell = "pomobell.__main__:main"

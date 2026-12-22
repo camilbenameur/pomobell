@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
@@ -10,6 +11,8 @@ import discord
 from discord.oggparse import OggStream
 
 from pomobell.schedule import Kind
+
+log = logging.getLogger(__name__)
 
 SOUNDS = Path(__file__).parent / "sounds"
 CONNECT_TIMEOUT = 15
@@ -68,10 +71,12 @@ class Bell:
 
     async def _play(self, voice: discord.VoiceClient, sound: Path) -> None:
         # Audio sent before the end-to-end encryption is set up is dropped by the listeners.
-        with contextlib.suppress(TimeoutError):
+        try:
             async with asyncio.timeout(ENCRYPTION_TIMEOUT):
                 while voice.voice_privacy_code is None:
                     await asyncio.sleep(0.05)
+        except TimeoutError:
+            log.warning("voice is not encrypted: the listeners will probably not hear the bell")
         loop, finished = asyncio.get_running_loop(), asyncio.Event()
         voice.play(Sound(sound), after=lambda _: loop.call_soon_threadsafe(finished.set))
         async with asyncio.timeout(PLAY_TIMEOUT):

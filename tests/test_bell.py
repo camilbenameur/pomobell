@@ -1,8 +1,12 @@
 import asyncio
+import inspect
 from types import SimpleNamespace
 
+import davey
 import pytest
+from discord import gateway, voice_state
 
+from pomobell import bell as bell_module
 from pomobell.bell import SOUNDS, Bell, Sound, sound_of
 from pomobell.schedule import Kind
 
@@ -65,6 +69,22 @@ def test_the_bell_waits_for_the_encryption_then_leaves():
     room = Room(encrypted_after=0.1)
     asyncio.run(visit(Bell(), room))
     assert room.log == ["connect", "status Focus", "encrypted", "play", "disconnect"]
+
+
+def test_a_ring_that_nobody_can_decrypt_is_logged(monkeypatch, caplog):
+    monkeypatch.setattr(bell_module, "ENCRYPTION_TIMEOUT", 0.05)
+    room = Room(encrypted_after=60)
+    asyncio.run(visit(Bell(), room))
+    assert room.log == ["connect", "status Focus", "play", "disconnect"]
+    assert "not encrypted" in caplog.text
+
+
+def test_discord_py_and_davey_agree_on_who_derives_the_keys():
+    # Since davey 0.2, the caller has to prepare each transition. A discord.py that does not know
+    # it never gets a key: it sends the sound in clear, and the listeners drop it.
+    davey_waits_for_the_call = hasattr(davey.DaveSession, "prepare_transition")
+    source = inspect.getsource(gateway) + inspect.getsource(voice_state)
+    assert davey_waits_for_the_call == ("prepare_transition" in source)
 
 
 def test_the_bell_leaves_the_room_even_when_it_cannot_play():
