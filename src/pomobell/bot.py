@@ -143,9 +143,9 @@ class Pomobell(discord.Client):
         timer = self.engine.timer(channel.id)
         if timer is not None:
             phase = self.engine.phase(channel.id)
-            await self._post_card(
-                channel, Change(timer, phase, frozenset(people_in(channel))), None
-            )
+            turn = self.engine.turn(channel.id)
+            change = Change(timer, phase, frozenset(people_in(channel)), turn=turn)
+            await self._post_card(channel, change, None)
 
     async def _post_card(
         self, channel: discord.VoiceChannel, change: Change, text: str | None

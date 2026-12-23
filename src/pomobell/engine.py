@@ -19,6 +19,7 @@ class Change:
     people: frozenset[int] = frozenset()  # in the room
     at_risk: frozenset[int] = frozenset()  # leave at the next focus phase without a sign of life
     absent: frozenset[int] = frozenset()  # to be removed from the room now
+    turn: int = 0  # rank among the changes of this room
 
 
 @dataclass(slots=True)
@@ -37,6 +38,7 @@ class Engine:
         self._clock = clock
         self._timers = {timer.channel_id: timer for timer in store.timers()}
         self._rooms = {channel_id: Occupancy(known=False) for channel_id in self._timers}
+        self._turns: dict[int, int] = {}  # kept when a timer is deleted: the rank never goes back
 
     def now(self) -> int:
         return int(self._clock())
@@ -49,11 +51,16 @@ class Engine:
 
     def is_current(self, change: Change) -> bool:
         """False once the timer has moved on, or is gone."""
-        timer = self._timers.get(change.timer.channel_id)
-        return timer is not None and (timer.started_at, timer.announced) == (
-            change.timer.started_at,
-            change.timer.announced,
-        )
+        channel_id = change.timer.channel_id
+        return channel_id in self._timers and self.turn(channel_id) == change.turn
+
+    def turn(self, channel_id: int) -> int:
+        """The rank of the last change of this room."""
+        return self._turns.get(channel_id, 0)
+
+    def _next_turn(self, channel_id: int) -> int:
+        self._turns[channel_id] = self.turn(channel_id) + 1
+        return self._turns[channel_id]
 
     def phase(self, channel_id: int) -> Phase | None:
         timer = self._timers.get(channel_id)
@@ -190,7 +197,8 @@ class Engine:
         self._rooms[timer.channel_id] = Occupancy()
         for user_id in people:
             self._enter(timer, user_id)
-        return Change(timer, timer.phase_at(self.now()), frozenset(people))
+        turn = self._next_turn(timer.channel_id)
+        return Change(timer, timer.phase_at(self.now()), frozenset(people), turn=turn)
 
     def _end(self, timer: Timer, absent: frozenset[int]) -> Change:
         self._credit(timer, self.now())
@@ -198,7 +206,8 @@ class Engine:
         self._rooms[timer.channel_id] = Occupancy()
         timer = replace(timer, started_at=None)
         self._save(timer)
-        return Change(timer, None, people, absent=absent)
+        turn = self._next_turn(timer.channel_id)
+        return Change(timer, None, people, absent=absent, turn=turn)
 
     def _advance(self, timer: Timer, phase: Phase, now: int) -> Change:
         room = self._rooms[timer.channel_id]
@@ -215,7 +224,8 @@ class Engine:
         self._credit(timer, now)
         timer = replace(timer, announced=phase.number)
         self._save(timer)
-        return Change(timer, phase, people, at_risk, absent)
+        turn = self._next_turn(timer.channel_id)
+        return Change(timer, phase, people, at_risk, absent, turn)
 
     def _enter(self, timer: Timer, user_id: int) -> None:
         room, now = self._rooms[timer.channel_id], self.now()

@@ -293,6 +293,24 @@ def test_a_change_is_outdated_once_the_timer_moves_on(engine, clock, make_timer)
     assert not engine.is_current(second)
 
 
+def test_only_the_last_of_quick_stops_and_starts_is_current(engine, make_timer):
+    make_timer()
+    changes = []
+    for _ in range(3):  # all within the same second
+        changes += [engine.start(ROOM, {ANA}), engine.stop(ROOM)]
+    assert [engine.is_current(change) for change in changes] == [False] * 5 + [True]
+
+
+def test_the_changes_of_a_deleted_timer_do_not_come_back_with_the_next_one(engine, make_timer):
+    changes = []
+    for _ in range(2):
+        make_timer()
+        changes += [engine.start(ROOM, {ANA}), engine.stop(ROOM)]
+        engine.delete(ROOM)
+    make_timer()
+    assert [engine.is_current(change) for change in changes] == [False] * 3 + [True]
+
+
 # Freezes, restarts and repeated events
 
 

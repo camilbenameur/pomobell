@@ -76,6 +76,11 @@ async def create_timer(discord: FakeDiscord, **options) -> None:
     await eventually(lambda: len(discord.cards()) > count)
 
 
+async def shown(bot: Pomobell) -> None:
+    """Wait until every change so far is shown: only the clock of the bot still runs."""
+    await eventually(lambda: len(bot._tasks) == 1)
+
+
 def library(**settings) -> FakeDiscord:
     return FakeDiscord(managers={MANAGER}, **settings)
 
@@ -339,6 +344,23 @@ async def test_a_timer_deleted_while_its_card_is_posted_leaves_no_card(online):
         await eventually(lambda: len(discord.sent("DELETE", f"/channels/{ROOM}/messages/")) == 2)
         deleted = {call.path for call in discord.sent("DELETE", f"/channels/{ROOM}/messages/")}
         assert len(deleted) == 2
+
+
+@asynchronous
+async def test_quick_stops_and_starts_end_with_a_single_card(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)  # its answer keeps the others waiting
+        for button in ("stop", "start", "stop", "start", "stop"):
+            await discord.click(ANA, button)
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 7)
+        discord.hold.set()
+        await shown(bot)
+        titles = [card["embeds"][0]["title"] for card in discord.cards()]
+        assert titles == ["Timer stopped", "Focus, round 1 of 4", "Timer stopped"]
 
 
 @asynchronous
