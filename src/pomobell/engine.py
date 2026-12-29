@@ -8,8 +8,10 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 
-from pomobell.schedule import Phase
+from pomobell.schedule import Kind, Phase
 from pomobell.store import DAY, Store, Timer
+
+MAX_MENTIONS = 40  # per line: two lines of mentions must fit in 2000 characters
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,9 +207,14 @@ class Engine:
         absent = at_risk = frozenset()
         if timer.presence_rounds > 0:
             limit = phase.round - timer.presence_rounds
-            absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
-            at_risk = frozenset(u for u, seen_in in room.seen_in.items() if seen_in <= limit)
-            at_risk -= absent
+            silent = {u for u, seen_in in room.seen_in.items() if seen_in <= limit}
+            if phase.kind is Kind.FOCUS:
+                absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
+                # Only those the announcement can mention are warned, the longest silent first.
+                waiting = sorted(silent - absent, key=lambda u: (room.seen_in[u], u))
+                at_risk = frozenset(waiting[:MAX_MENTIONS])
+            else:  # a reminder: a first warning here would leave them the break only
+                at_risk = room.warned & silent
         room.warned = at_risk
         people = frozenset(room.credited_at)
         if people == absent:  # nobody left, or nobody at all

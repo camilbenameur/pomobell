@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import ROOM, SCHEDULE, SERVER
+from pomobell import card
 from pomobell.engine import Engine
 from pomobell.schedule import Kind
 from pomobell.store import DAY, Store, Timer
@@ -204,6 +205,42 @@ def test_nobody_leaves_without_a_warning_first(engine, clock, make_timer):
             assert change.absent == {ANA}
             return
     pytest.fail("nobody was removed")
+
+
+def test_a_crowd_is_warned_in_turns_one_round_before_leaving(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    crowd = set(range(1000, 1060))  # more than one announcement can mention
+    change = engine.start(ROOM, crowd)
+    told_at, removed = {}, set()
+    while change.phase is not None:
+        clock.now = change.phase.ends_at
+        (change,) = engine.tick()
+        for user_id in change.absent:
+            assert clock.now - told_at[user_id] >= SCHEDULE.focus + SCHEDULE.short_break
+            engine.leave(ROOM, user_id)
+        removed |= change.absent
+        for line in (card.mentions(change) or "").splitlines():
+            if "Still there?" in line:
+                for user_id in crowd:
+                    if f"<@{user_id}>" in line:
+                        told_at.setdefault(user_id, clock.now)
+    assert removed == crowd
+
+
+def test_people_who_answer_do_not_hide_a_silent_member(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    present, silent = set(range(1000, 1040)), {2000}
+    change = engine.start(ROOM, present | silent)
+    for _ in range(8):
+        clock.now = change.phase.ends_at
+        (change,) = engine.tick()
+        if change.absent:
+            assert change.absent == silent
+            return
+        if change.phase.kind is not Kind.FOCUS:
+            for user_id in present:
+                engine.here(ROOM, user_id)
+    pytest.fail("the silent member was never removed")
 
 
 def test_a_sign_of_life_in_every_round_is_enough(engine, clock, make_timer):
