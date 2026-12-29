@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 
 import discord
 from discord import app_commands
@@ -134,7 +134,7 @@ class Pomobell(discord.Client):
             return
         log.info("channel %s: %s", channel.id, change.phase or "stopped")
         self._spawn(self._post_card(channel, change, card.mentions(change)))
-        self._spawn(self._ring(channel, change, lambda: self.engine.is_current(change)))
+        self._spawn(self._ring(channel, change))
         for user_id in change.absent:
             self._spawn(self._remove(channel, user_id))
 
@@ -174,7 +174,7 @@ class Pomobell(discord.Client):
         timer = self.engine.timer(channel.id)
         self.engine.delete(channel.id)
         if change is not None:  # clear the status of the channel
-            self._spawn(self._ring(channel, change, lambda: self.engine.timer(channel.id) is None))
+            self._spawn(self._ring(channel, change))
         await self._delete_card(channel, timer.card_id)
 
     async def _delete_card(self, channel: discord.VoiceChannel, card_id: int | None) -> None:
@@ -183,9 +183,12 @@ class Pomobell(discord.Client):
         with contextlib.suppress(discord.NotFound):
             await channel.get_partial_message(card_id).delete()
 
-    async def _ring(
-        self, channel: discord.VoiceChannel, change: Change, still_wanted: Callable[[], bool]
-    ) -> None:
+    async def _ring(self, channel: discord.VoiceChannel, change: Change) -> None:
+        def still_wanted() -> bool:
+            # The last stop clears the status even if its timer is deleted meanwhile.
+            is_last = self.engine.turn(channel.id) == change.turn
+            return is_last and self.get_channel(channel.id) is not None
+
         timer, phase = change.timer, change.phase
         status = card.status(timer.schedule, phase) if phase else None
         if timer.chime and change.people - change.absent:
