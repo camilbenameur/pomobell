@@ -43,7 +43,7 @@ You need a Discord application, [uv](https://docs.astral.sh/uv/) and Python 3.12
    https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=281474996653056
    ```
 
-5. In your server, join a voice channel and type `/timer create`.
+5. In your server, join a voice channel, type `/timer create`, then press **Start** on the card that appears in its chat.
 
 ## Commands
 
