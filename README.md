@@ -5,7 +5,7 @@
 **Pomodoro timers for Discord voice channels.** Give a voice channel a timer: it starts when somebody walks in, rings at every phase change, and stops at the next one once the room is empty.
 
 - **A bell in the room.** The bot joins the voice channel, rings, sets the channel status ("Focus, round 2 of 4 (25 min)") and leaves.
-- **A live card.** One message in the chat of the voice channel shows the phase, the countdown and who is there, with Start and Stop buttons. Members are mentioned when the phase changes.
+- **A live card.** One message in the chat of the voice channel shows the phase, the countdown and who was there when it was posted, with Start and Stop buttons. Members are mentioned when the phase changes.
 - **Several rooms per server**, each with its own durations.
 - **Focus statistics.** Only the time spent in the room during focus phases counts. Totals per member and a leaderboard.
 - **Presence check**, off by default: members who give no sign of life are warned, then removed from the room. Entering the room and pressing **I'm here** on the card are the only signs of life: talking or writing is not one.
