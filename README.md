@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/camilbenameur/pomobell/actions/workflows/ci.yml/badge.svg)](https://github.com/camilbenameur/pomobell/actions/workflows/ci.yml)
 
-**Pomodoro timers for Discord voice channels.** Give a voice channel a timer: it starts when somebody walks in, rings at every phase change, and stops when the room is empty.
+**Pomodoro timers for Discord voice channels.** Give a voice channel a timer: it starts when somebody walks in, rings at every phase change, and stops at the next one once the room is empty.
 
 - **A bell in the room.** The bot joins the voice channel, rings, sets the channel status ("Focus, round 2 of 4 (25 min)") and leaves.
 - **A live card.** One message in the chat of the voice channel shows the phase, the countdown and who is there, with Start and Stop buttons. Members are mentioned when the phase changes.
@@ -107,6 +107,7 @@ The database holds the settings of the timers and, for each member, the number o
 - A bot has one voice connection per server: when several rooms change phase at the same second, they ring one after the other.
 - If the bot crashes, the focus time of the phase in progress is lost, up to one phase per member. A normal stop loses nothing.
 - While the bot is cut off from Discord, members are assumed to stay where they were.
+- An empty room is only noticed at the next phase change: whoever enters before that joins the phase in progress.
 - Days are UTC days.
 - One process, one SQLite file. No sharding, which Discord requires from 2,500 servers.
 - English only.
