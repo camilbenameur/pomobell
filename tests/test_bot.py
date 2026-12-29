@@ -484,6 +484,23 @@ async def test_a_channel_deleted_before_its_turn_is_not_visited(online, bell):
 
 
 @asynchronous
+async def test_a_stop_that_waits_for_the_bell_outlives_a_new_session(online, bell):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bell.visits)
+        await discord.click(ANA, "stop")
+        await eventually(lambda: not bot.engine.timer(ROOM).running)
+        discord.down = True  # the new session starts without the server
+        await discord._welcome()
+        await eventually(lambda: bot.get_channel(ROOM) is None)
+        bell.release.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
 async def test_quick_stops_and_starts_end_with_a_single_status(online):
     discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
     async with online(discord) as bot:

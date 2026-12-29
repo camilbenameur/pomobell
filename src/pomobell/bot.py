@@ -188,7 +188,7 @@ class Pomobell(discord.Client):
         def still_wanted() -> bool:
             # The last stop clears the status even if its timer is deleted meanwhile.
             is_last = self.engine.turn(channel.id) == change.turn
-            return is_last and self.get_channel(channel.id) is not None
+            return is_last and not self._is_gone(channel)
 
         timer, phase = change.timer, change.phase
         status = card.status(timer.schedule, phase) if phase else None
@@ -198,6 +198,11 @@ class Pomobell(discord.Client):
                 await self.bell.visit(channel, sound, status, still_wanted)
             elif still_wanted() and channel.permissions_for(channel.guild.me).manage_channels:
                 await channel.edit(status=status)
+
+    def _is_gone(self, channel: discord.VoiceChannel) -> bool:
+        """False for a server that is not back yet: its channels are unknown, not deleted."""
+        guild = self.get_guild(channel.guild.id)
+        return guild is None or (not guild.unavailable and guild.get_channel(channel.id) is None)
 
     async def _remove(self, channel: discord.VoiceChannel, user_id: int) -> None:
         member = channel.guild.get_member(user_id)
