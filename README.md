@@ -94,7 +94,7 @@ bell.py       joining a voice channel and ringing
 |---|---|
 | View Channel, Send Messages, Embed Links | The card |
 | Connect, Speak, Set Voice Channel Status | The bell and the channel status |
-| Move Members | Only for the presence check |
+| Move Members | The presence check, and the bell in a voice channel that has a user limit |
 
 With `chime` off the bot does not enter the room, and Discord then asks for Manage Channels to set the status. Without that permission, the status is simply left alone.
 

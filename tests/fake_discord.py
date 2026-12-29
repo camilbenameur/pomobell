@@ -51,6 +51,7 @@ class FakeDiscord:
     hidden: tuple[int, ...] = ()  # channels that exist but that the bot cannot see
     voice: dict[int, int] = field(default_factory=dict)  # member -> channel
     managers: set[int] = field(default_factory=set)
+    user_limit: int = 0  # of every channel, 0 for none
 
     def __post_init__(self) -> None:
         self._ids = itertools.count(1000)
@@ -194,7 +195,7 @@ class FakeDiscord:
             "position": 0,
             "permission_overwrites": self.overwrites.get(channel_id, []),
             "bitrate": 64_000,
-            "user_limit": 0,
+            "user_limit": self.user_limit,
             "nsfw": False,
             "parent_id": None,
         }

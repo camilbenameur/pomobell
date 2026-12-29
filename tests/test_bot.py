@@ -218,6 +218,29 @@ async def test_the_permissions_the_bot_lacks_are_named(online):
         assert bot.engine.timers() == []
 
 
+@asynchronous
+async def test_a_bell_in_a_room_with_a_user_limit_needs_move_members(online):
+    rights = Permissions(BOT_RIGHTS.value & ~Permissions(move_members=True).value)
+    discord = library(bot_rights=rights, user_limit=5)
+    async with online(discord) as bot:
+        for options in ({}, {"presence_rounds": 1}):
+            await discord.command(MANAGER, "timer create", room=ROOM, **options)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert all(text.endswith(": Move Members.") for text in discord.answers())
+        assert bot.engine.timers() == []
+        await discord.command(MANAGER, "timer create", room=ROOM, chime=False)
+        await eventually(lambda: bot.engine.timer(ROOM))
+
+
+@asynchronous
+async def test_a_bell_alone_does_not_need_move_members(online):
+    rights = Permissions(BOT_RIGHTS.value & ~Permissions(move_members=True).value)
+    discord = library(bot_rights=rights)
+    async with online(discord) as bot:
+        await discord.command(MANAGER, "timer create", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM))
+
+
 # Trouble
 
 

@@ -103,7 +103,8 @@ def require_bot_rights(room: discord.VoiceChannel, timer: Timer) -> None:
     needed = ["view_channel", "send_messages", "embed_links"]
     if timer.chime:
         needed += ["connect", "speak", "set_voice_channel_status"]
-    if timer.presence_rounds > 0:
+    # For the presence check, and for the bell to get into a room that is full.
+    if timer.presence_rounds > 0 or (timer.chime and room.user_limit):
         needed.append("move_members")
     granted = room.permissions_for(room.guild.me)
     missing = [name for name in needed if not getattr(granted, name)]
