@@ -241,6 +241,48 @@ async def test_a_bell_alone_does_not_need_move_members(online):
         await eventually(lambda: bot.engine.timer(ROOM))
 
 
+@asynchronous
+@pytest.mark.parametrize("new_durations", [{}, {"focus": 50}])
+async def test_turning_the_bell_off_clears_the_channel_status(online, new_durations):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *details):
+            visits.append((channel.id, *details))
+
+        bot.bell.visit = visit  # voice connections are out of reach here
+        bot.engine.create(Timer(ROOM, SERVER))
+        bot.engine.start(ROOM, {ANA})
+        await discord.command(MANAGER, "timer edit", room=ROOM, chime=False, **new_durations)
+        await eventually(lambda: discord.cards())
+        ((room, sound, status, still_wanted),) = visits
+        assert (room, sound, status, still_wanted()) == (ROOM, None, None, True)
+        bot.engine.edit(ROOM, chime=True)  # while the visit waits for its turn
+        assert not still_wanted()
+
+
+@asynchronous
+@pytest.mark.parametrize("case", ["the bot manages channels", "stopped", "already silent", "empty"])
+async def test_a_bell_turned_off_makes_no_visit_without_a_status_to_clear(online, case):
+    manages = Permissions(manage_channels=case == "the bot manages channels")
+    rights = Permissions(BOT_RIGHTS.value | manages.value)
+    discord = library(voice={} if case == "empty" else {ANA: ROOM}, bot_rights=rights)
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER, chime=case != "already silent"))
+        if case != "stopped":
+            bot.engine.start(ROOM, {ANA})
+        await discord.command(MANAGER, "timer edit", room=ROOM, chime=False)
+        await eventually(lambda: discord.cards())  # sent after the visit, if there was one
+        assert visits == []
+
+
 # Trouble
 
 
