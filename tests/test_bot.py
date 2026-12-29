@@ -163,6 +163,25 @@ async def test_a_silent_member_is_warned_then_removed(online, clock: Clock):
         assert bot.engine.timer(ROOM).running
 
 
+@asynchronous
+async def test_nobody_is_removed_when_the_warning_was_not_posted(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        discord.refuse = ("POST", f"/channels/{ROOM}/messages")
+        for minutes, count in [(25, 3), (5, 4), (25, 5)]:
+            clock.now += minutes * MINUTE
+            await eventually(lambda count=count: len(discord.cards()) == count)
+            await eventually(lambda: not bot._cards[ROOM].locked())  # the refusal has come back
+        discord.refuse = None
+        clock.now += 5 * MINUTE
+        await eventually(lambda: len(discord.cards()) == 6)
+        assert "Still there?" in discord.cards()[-1]["content"]
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
 # Rights
 
 

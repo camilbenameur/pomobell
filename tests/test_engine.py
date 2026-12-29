@@ -241,6 +241,22 @@ def test_a_sign_of_life_from_outside_the_room_is_refused(engine, make_timer):
     assert not engine.here(ROOM, BEN)
 
 
+def test_a_late_failure_does_not_undo_the_next_warning(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    changes = []
+    for _ in range(3):
+        clock.now = engine.phase(ROOM).ends_at
+        changes += engine.tick()
+    _, first, second = changes
+    assert first.at_risk == second.at_risk == {ANA, BEN}
+    engine.not_warned(first)
+    engine.here(ROOM, BEN)
+    clock.now = engine.phase(ROOM).ends_at
+    (change,) = engine.tick()
+    assert change.absent == {ANA}
+
+
 # Settings
 
 

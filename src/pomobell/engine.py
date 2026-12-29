@@ -178,6 +178,11 @@ class Engine:
         room.seen_in[user_id] = phase.round
         return True
 
+    def not_warned(self, change: Change) -> None:
+        """The announcement did not reach the room: nobody may be removed because of it."""
+        if self.is_current(change):
+            self._rooms[change.timer.channel_id].warned -= change.at_risk
+
     # Internals
 
     def _save(self, timer: Timer) -> None:

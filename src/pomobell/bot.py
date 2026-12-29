@@ -155,12 +155,16 @@ class Pomobell(discord.Client):
             if not self.engine.is_current(change):
                 return
             buttons = Controls(change.timer)
-            message = await channel.send(
-                text,
-                embed=card.embed(change.timer, change.phase, change.people - change.absent),
-                view=buttons,
-                allowed_mentions=discord.AllowedMentions(users=True),
-            )
+            try:
+                message = await channel.send(
+                    text,
+                    embed=card.embed(change.timer, change.phase, change.people - change.absent),
+                    view=buttons,
+                    allowed_mentions=discord.AllowedMentions(users=True),
+                )
+            except Exception:
+                self.engine.not_warned(change)
+                raise
             buttons.stop()  # the view registered at startup answers: do not keep one per card
             timer = self.engine.timer(channel.id)
             if timer is None:  # deleted while the card was on its way
