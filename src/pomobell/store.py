@@ -8,6 +8,8 @@ from pomobell.schedule import Phase, Schedule
 
 DAY = 24 * 60 * 60
 
+# Enterprise Linux 9 has SQLite 3.34: no STRICT tables (3.37), and an upsert must name the columns
+# in conflict (3.35).
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timers (
     channel_id      INTEGER PRIMARY KEY,
@@ -23,7 +25,7 @@ CREATE TABLE IF NOT EXISTS timers (
     started_at      INTEGER,
     announced       INTEGER NOT NULL,
     card_id         INTEGER
-) STRICT;
+);
 
 CREATE TABLE IF NOT EXISTS focus (
     guild_id INTEGER NOT NULL,
@@ -31,7 +33,7 @@ CREATE TABLE IF NOT EXISTS focus (
     day      INTEGER NOT NULL,
     seconds  INTEGER NOT NULL CHECK (seconds > 0),
     PRIMARY KEY (guild_id, user_id, day)
-) STRICT, WITHOUT ROWID;
+) WITHOUT ROWID;
 """
 
 # In the order of the fields of Timer.
@@ -127,7 +129,8 @@ class Store:
     def add_focus(self, guild_id: int, user_id: int, at: int, seconds: int) -> None:
         self._db.execute(
             "INSERT INTO focus (guild_id, user_id, day, seconds) VALUES (?, ?, ?, ?)"
-            " ON CONFLICT DO UPDATE SET seconds = seconds + excluded.seconds",
+            " ON CONFLICT (guild_id, user_id, day)"
+            " DO UPDATE SET seconds = seconds + excluded.seconds",
             (guild_id, user_id, at // DAY, seconds),
         )
 
