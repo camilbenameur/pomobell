@@ -334,7 +334,9 @@ class FocusCommands(app_commands.Group):
         days = None if all_time else WEEK_DAYS
         ranking = interaction.client.engine.leaderboard(interaction.guild_id, days)
         if not ranking:
-            raise Refusal("Nobody has focused yet.")
+            if all_time:
+                raise Refusal("Nobody has focused yet.")
+            raise Refusal(f"Nobody has focused in the last {WEEK_DAYS} days. Try `all_time`.")
         lines = [
             f"{rank}. <@{user_id}> {card.duration(seconds)}"
             for rank, (user_id, seconds) in enumerate(ranking, start=1)

@@ -334,6 +334,21 @@ async def test_the_bot_does_not_count_as_somebody_in_the_room(online):
         assert not bot.engine.timer(ROOM).running
 
 
+@asynchronous
+async def test_an_empty_week_is_not_an_empty_history(online, clock: Clock):
+    discord = library()
+    async with online(discord) as bot:
+        bot.engine._store.add_focus(SERVER, ANA, clock.now, 60)
+        clock.now += 7 * 24 * 60 * MINUTE
+        await discord.command(BEN, "focus leaderboard")
+        await eventually(discord.answers)
+        assert discord.answers()[-1] == "Nobody has focused in the last 7 days. Try `all_time`."
+        bot.engine.forget_member(SERVER, ANA)
+        await discord.command(BEN, "focus leaderboard", all_time=True)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert discord.answers()[-1] == "Nobody has focused yet."
+
+
 # Outages, races and hidden rooms
 
 
