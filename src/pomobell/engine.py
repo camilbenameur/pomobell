@@ -50,7 +50,7 @@ class Engine:
         return list(self._timers.values())
 
     def is_current(self, change: Change) -> bool:
-        """False once the timer has moved on, or is gone."""
+        """False once a later change has replaced it, or while the room has no timer."""
         channel_id = change.timer.channel_id
         return channel_id in self._timers and self.turn(channel_id) == change.turn
 
