@@ -67,7 +67,7 @@ Settings of `/timer create` and `/timer edit`:
 | `auto_start` | on | Start when somebody enters the empty room |
 | `chime` | on | Join the room and ring |
 | `ping` | on | Mention the people in the room |
-| `presence_rounds` | 0 | Rounds without a sign of life before a warning; the member is removed one round later. 0 for never |
+| `presence_rounds` | 0 | Full rounds without a sign of life before the member is removed, with a warning one round earlier (with 1, everybody is asked at every round). 0 for never |
 | `room` | your channel | The voice channel |
 
 ## How it works

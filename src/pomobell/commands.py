@@ -36,7 +36,7 @@ SETTINGS = {
     "auto_start": "Start when somebody enters the empty room",
     "chime": "Join the room and ring at every phase change",
     "ping": "Mention the people in the room at every phase change",
-    "presence_rounds": "Rounds without a sign of life before a warning, then removal (0: never)",
+    "presence_rounds": "Full silent rounds before removal, warned one round earlier (0: never)",
     "room": "Voice channel (default: the one you are in)",
 }
 
