@@ -283,6 +283,25 @@ async def test_a_bell_turned_off_makes_no_visit_without_a_status_to_clear(online
         assert visits == []
 
 
+@asynchronous
+async def test_the_status_is_cleared_even_when_the_command_cannot_be_answered(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER))
+        bot.engine.start(ROOM, {ANA})
+        discord.refuse = ("POST", "/interactions/")
+        await discord.command(MANAGER, "timer edit", room=ROOM, chime=False)
+        await eventually(lambda: not bot.engine.timer(ROOM).chime)
+        await eventually(lambda: discord.sent("POST", "/interactions/"))
+        await eventually(lambda: visits == [ROOM])
+
+
 # Trouble
 
 

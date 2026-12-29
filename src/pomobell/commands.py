@@ -255,13 +255,13 @@ class TimerCommands(app_commands.Group):
         require_bot_rights(room, replace(timer, **settings))
         silenced = timer.running and timer.chime and chime is False
         change = bot.engine.edit(room.id, **settings)
+        if silenced:  # before the answer, which can fail: the same edit again would not clear it
+            bot.clear_status(room)
         restarted = " It starts again from the first round." if change else ""
         schedule = bot.engine.timer(room.id).schedule
         await answer(
             interaction, f"Timer changed in {room.mention}: {card.describe(schedule)}{restarted}"
         )
-        if silenced:
-            bot.clear_status(room)
         if change:
             bot.publish(change)
         else:
