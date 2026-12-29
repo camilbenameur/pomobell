@@ -212,7 +212,9 @@ def test_a_crowd_is_warned_in_turns_one_round_before_leaving(engine, clock, make
     crowd = set(range(1000, 1060))  # more than one announcement can mention
     change = engine.start(ROOM, crowd)
     told_at, removed = {}, set()
-    while change.phase is not None:
+    for _ in range(12):  # twice what it takes
+        if change.phase is None:
+            break
         clock.now = change.phase.ends_at
         (change,) = engine.tick()
         for user_id in change.absent:
