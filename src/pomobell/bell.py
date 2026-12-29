@@ -46,7 +46,9 @@ class Bell:
     """Discord gives a bot one voice connection per server: rooms of a server ring in turn."""
 
     def __init__(self) -> None:
-        self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._servers: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # Held to set the status of a room, one change at a time, so that the last one stays.
+        self.rooms: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def visit(
         self,
@@ -56,7 +58,8 @@ class Bell:
         still_wanted: Callable[[], bool],
     ) -> None:
         """Enter the room, set its status, ring, leave."""
-        async with self._locks[channel.guild.id]:
+        # The room comes second: it is not held while another room of the server rings.
+        async with self._servers[channel.guild.id], self.rooms[channel.id]:
             if not still_wanted():
                 return
             voice = await channel.connect(timeout=CONNECT_TIMEOUT, reconnect=False, self_deaf=True)

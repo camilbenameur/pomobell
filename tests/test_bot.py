@@ -534,6 +534,25 @@ async def test_a_stop_during_a_visit_clears_the_status_after_it(online, bell):
 
 
 @asynchronous
+async def test_a_status_set_from_outside_does_not_wait_for_another_room(online, bell):
+    discord = library(voice={ANA: ROOM, BEN: OTHER_ROOM}, bot_rights=MANAGE_CHANNELS)
+    async with online(discord) as bot:
+        bot.engine.create(Timer(OTHER_ROOM, SERVER))
+        await discord.click(BEN, "start", card_in=OTHER_ROOM)
+        await eventually(lambda: bell.visits)
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bot.engine.timer(ROOM).running)
+        await discord.move(ANA, None)
+        await eventually(lambda: not bot.engine._rooms[ROOM].credited_at)
+        await discord.click(MANAGER, "stop")
+        await eventually(lambda: statuses(discord) == [None])  # the bell is still busy
+        bell.release.set()
+        await shown(bot)
+        assert (bell.visits, statuses(discord)) == ([OTHER_ROOM], [None])
+
+
+@asynchronous
 async def test_a_hidden_room_tells_nothing(online):
     deny = str(Permissions(view_channel=True).value)
     everyone = {"id": str(SERVER), "type": 0, "allow": "0", "deny": deny}
