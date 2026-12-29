@@ -344,6 +344,29 @@ def test_nobody_leaves_without_a_warning_even_after_a_freeze(engine, clock, make
     assert ANA in change.absent | change.at_risk
 
 
+def answer(engine, user_id):
+    engine.here(ROOM, user_id)
+
+
+def leave_and_come_back(engine, user_id):
+    engine.leave(ROOM, user_id)
+    engine.join(ROOM, user_id, {ANA, BEN})
+
+
+@pytest.mark.parametrize("sign_of_life", [answer, leave_and_come_back])
+def test_a_sign_of_life_cancels_the_warning_even_before_a_freeze(
+    engine, clock, make_timer, sign_of_life
+):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    clock.now += SCHEDULE.focus + SCHEDULE.short_break
+    assert engine.tick()[0].at_risk == {ANA, BEN}
+    sign_of_life(engine, ANA)
+    clock.now += SCHEDULE.cycle  # two rounds later, the announcements between them missed
+    (change,) = engine.tick()
+    assert (change.absent, change.at_risk) == ({BEN}, {ANA})
+
+
 def test_a_room_whose_content_is_unknown_is_not_taken_for_empty(
     engine, clock, database, make_timer
 ):

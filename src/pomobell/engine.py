@@ -171,6 +171,7 @@ class Engine:
         self._credit(self._timers[channel_id], self.now(), user_id)
         room.credited_at.pop(user_id, None)
         room.seen_in.pop(user_id, None)
+        room.warned -= {user_id}
 
     def here(self, channel_id: int, user_id: int) -> bool:
         """Record a sign of life. False if there is nothing to record."""
@@ -178,6 +179,7 @@ class Engine:
         if phase is None or user_id not in room.seen_in:
             return False
         room.seen_in[user_id] = phase.round
+        room.warned -= {user_id}  # a new warning is due before any removal
         return True
 
     # Internals
