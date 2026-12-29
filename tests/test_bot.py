@@ -226,6 +226,24 @@ async def test_the_timer_belongs_to_the_people_in_the_room(online):
 
 
 @asynchronous
+async def test_a_manager_runs_a_timer_from_outside_the_room(online):
+    discord = library(voice={ANA: ROOM, MANAGER: OTHER_ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.command(BEN, "pomodoro start", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert discord.answers()[-1] == f"Join <#{ROOM}> first."
+        await discord.command(MANAGER, "pomodoro start", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 3)
+        assert discord.answers()[-1] == f"Timer started in <#{ROOM}>."
+        assert bot.engine.timer(ROOM).running
+        await discord.command(MANAGER, "pomodoro stop", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 4)
+        assert discord.answers()[-1] == f"Timer stopped in <#{ROOM}>."
+        assert not bot.engine.timer(ROOM).running
+
+
+@asynchronous
 async def test_the_permissions_the_bot_lacks_are_named(online):
     rights = Permissions(BOT_RIGHTS.value & ~Permissions(speak=True, move_members=True).value)
     everyone_speaks = [{"id": str(SERVER), "type": 0, "allow": "0", "deny": str(1 << 21)}]

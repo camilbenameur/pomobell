@@ -280,15 +280,21 @@ class PomodoroCommands(app_commands.Group):
     def __init__(self) -> None:
         super().__init__(name="pomodoro", description="Use the timer of the room you are in")
 
-    @app_commands.command(name="start", description="Start the timer of your room")
-    async def start_(self, interaction: Interaction) -> None:
-        room = pick_room(interaction, None)
+    @app_commands.command(name="start", description="Start the timer of a room")
+    @app_commands.describe(room=SETTINGS["room"])
+    async def start_(
+        self, interaction: Interaction, room: discord.VoiceChannel | None = None
+    ) -> None:
+        room = pick_room(interaction, room)
         start(interaction, room)
         await answer(interaction, f"Timer started in {room.mention}.")
 
-    @app_commands.command(name="stop", description="Stop the timer of your room")
-    async def stop_(self, interaction: Interaction) -> None:
-        room = pick_room(interaction, None)
+    @app_commands.command(name="stop", description="Stop the timer of a room")
+    @app_commands.describe(room=SETTINGS["room"])
+    async def stop_(
+        self, interaction: Interaction, room: discord.VoiceChannel | None = None
+    ) -> None:
+        room = pick_room(interaction, room)
         stop(interaction, room)
         await answer(interaction, f"Timer stopped in {room.mention}.")
 
