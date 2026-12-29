@@ -29,6 +29,7 @@ from pomobell.engine import Engine
 from pomobell.store import Store, Timer
 
 ANA, BEN, MANAGER = 101, 102, 103
+MANAGE_CHANNELS = Permissions(BOT_RIGHTS.value | Permissions(manage_channels=True).value)
 MINUTE = 60
 
 
@@ -387,8 +388,7 @@ async def test_quick_stops_and_starts_end_with_a_single_card(online):
 
 @asynchronous
 async def test_deleting_a_running_timer_clears_the_channel_status(online):
-    rights = Permissions(BOT_RIGHTS.value | Permissions(manage_channels=True).value)
-    discord = library(voice={ANA: ROOM}, bot_rights=rights)
+    discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
     async with online(discord):
         await create_timer(discord)
         await discord.click(ANA, "start")
@@ -466,6 +466,39 @@ async def test_a_channel_deleted_before_its_turn_is_not_visited(online, bell):
         bell.release.set()
         await shown(bot)
         assert bell.visits == [OTHER_ROOM]
+
+
+@asynchronous
+async def test_quick_stops_and_starts_end_with_a_single_status(online):
+    discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: statuses(discord))
+        for button in ("stop", "start", "stop"):
+            await discord.click(ANA, button)
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 5)
+        discord.hold.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
+async def test_a_stop_during_a_visit_clears_the_status_after_it(online, bell):
+    discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
+    async with online(discord) as bot:
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bell.visits)
+        await discord.move(ANA, None)  # nobody left to ring for: the bot stays outside
+        await eventually(lambda: not bot.engine._rooms[ROOM].credited_at)
+        await discord.click(MANAGER, "stop")
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 3)
+        await asyncio.sleep(0.1)  # time for a status that would not wait for the visit
+        bell.release.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
 
 
 @asynchronous

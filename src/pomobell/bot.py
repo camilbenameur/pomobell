@@ -41,6 +41,7 @@ class Pomobell(discord.Client):
         self.tree.add_command(FocusCommands())
         self.tree.error(on_error)
         self._cards: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._rings: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._tasks: set[asyncio.Task] = set()
         self._ticking = False
 
@@ -191,11 +192,12 @@ class Pomobell(discord.Client):
 
         timer, phase = change.timer, change.phase
         status = card.status(timer.schedule, phase) if phase else None
-        if timer.chime and change.people - change.absent:
-            sound = sound_of(phase.kind) if phase else None
-            await self.bell.visit(channel, sound, status, still_wanted)
-        elif channel.permissions_for(channel.guild.me).manage_channels:
-            await channel.edit(status=status)
+        async with self._rings[channel.id]:  # one at a time, so that the last status stays
+            if timer.chime and change.people - change.absent:
+                sound = sound_of(phase.kind) if phase else None
+                await self.bell.visit(channel, sound, status, still_wanted)
+            elif still_wanted() and channel.permissions_for(channel.guild.me).manage_channels:
+                await channel.edit(status=status)
 
     async def _remove(self, channel: discord.VoiceChannel, user_id: int) -> None:
         member = channel.guild.get_member(user_id)
