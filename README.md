@@ -8,7 +8,7 @@
 - **A live card.** One message in the chat of the voice channel shows the phase, the countdown and who is there, with Start and Stop buttons. Members are mentioned when the phase changes.
 - **Several rooms per server**, each with its own durations.
 - **Focus statistics.** Only the time spent in the room during focus phases counts. Totals per member and a leaderboard.
-- **Presence check**, off by default: members who give no sign of life are warned, then removed from the room.
+- **Presence check**, off by default: members who give no sign of life are warned, then removed from the room. Entering the room and pressing **I'm here** on the card are the only signs of life: talking or writing is not one.
 - **Few permissions.** No Administrator, no privileged intent: the bot cannot read messages.
 
 ## Run it
