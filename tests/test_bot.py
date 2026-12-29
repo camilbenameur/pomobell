@@ -244,6 +244,18 @@ async def test_a_manager_runs_a_timer_from_outside_the_room(online):
 
 
 @asynchronous
+async def test_a_silent_timer_needs_connect_for_its_card(online):
+    deny = str(Permissions(connect=True).value)
+    the_bot = {"id": str(BOT), "type": 1, "allow": "0", "deny": deny}
+    discord = library(overwrites={ROOM: [the_bot]})
+    async with online(discord) as bot:
+        await discord.command(MANAGER, "timer create", chime=False, room=ROOM)
+        await eventually(discord.answers)
+        assert discord.answers()[-1].endswith(": Connect.")
+        assert bot.engine.timers() == []
+
+
+@asynchronous
 async def test_the_permissions_the_bot_lacks_are_named(online):
     rights = Permissions(BOT_RIGHTS.value & ~Permissions(speak=True, move_members=True).value)
     everyone_speaks = [{"id": str(SERVER), "type": 0, "allow": "0", "deny": str(1 << 21)}]

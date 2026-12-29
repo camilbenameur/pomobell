@@ -92,7 +92,7 @@ bell.py       joining a voice channel and ringing
 
 | Permission | Why |
 |---|---|
-| View Channel, Send Messages, Embed Links | The card |
+| View Channel, Connect, Send Messages, Embed Links | The card |
 | Connect, Speak, Set Voice Channel Status | The bell and the channel status |
 | Move Members | Only for the presence check |
 

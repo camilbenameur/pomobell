@@ -100,9 +100,9 @@ def require_occupant(interaction: Interaction, room: discord.VoiceChannel) -> No
 
 
 def require_bot_rights(room: discord.VoiceChannel, timer: Timer) -> None:
-    needed = ["view_channel", "send_messages", "embed_links"]
+    needed = ["view_channel", "connect", "send_messages", "embed_links"]
     if timer.chime:
-        needed += ["connect", "speak", "set_voice_channel_status"]
+        needed += ["speak", "set_voice_channel_status"]
     if timer.presence_rounds > 0:
         needed.append("move_members")
     granted = room.permissions_for(room.guild.me)
