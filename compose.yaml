@@ -2,6 +2,8 @@ services:
   pomobell:
     build: .
     env_file: .env
+    environment:
+      POMOBELL_DB: /data/pomobell.db  # in the volume, whatever .env says
     volumes:
       - data:/data
     restart: unless-stopped
