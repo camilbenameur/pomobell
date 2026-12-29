@@ -284,6 +284,38 @@ async def test_a_bell_turned_off_makes_no_visit_without_a_status_to_clear(online
 
 
 @asynchronous
+@pytest.mark.parametrize(
+    ("lost", "user_limit", "visited"),
+    [
+        ("connect", 0, False),
+        ("move_members", 1, False),  # full
+        ("move_members", 2, True),
+        ("speak", 1, True),  # full, but the bot can move members
+    ],
+)
+async def test_the_last_visit_is_only_made_to_a_room_the_bot_can_enter(
+    online, lost, user_limit, visited
+):
+    deny = str(Permissions(**{lost: True}).value)
+    the_bot = {"id": str(BOT), "type": 1, "allow": "0", "deny": deny}
+    voice = {ANA: ROOM, BOT: ROOM}  # the bot still rings: it leaves before the last visit
+    discord = library(voice=voice, overwrites={ROOM: [the_bot]}, user_limit=user_limit)
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER))
+        bot.engine.start(ROOM, {ANA})
+        bot.engine.edit(ROOM, chime=False)
+        bot.clear_status(bot.get_channel(ROOM))
+        await asyncio.sleep(0)  # the visit starts, if there is one
+        assert visits == [ROOM] * visited
+
+
+@asynchronous
 async def test_the_status_is_cleared_even_when_the_command_cannot_be_answered(online):
     discord = library(voice={ANA: ROOM})
     async with online(discord) as bot:

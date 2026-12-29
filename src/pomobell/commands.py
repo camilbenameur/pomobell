@@ -67,6 +67,14 @@ def people_in(room: discord.VoiceChannel) -> set[int]:
     return {member.id for member in room.members if not member.bot}
 
 
+def can_enter(room: discord.VoiceChannel) -> bool:
+    """False if Discord would refuse the bot: no Connect, or a full room without Move Members."""
+    me = room.guild.me
+    granted = room.permissions_for(me)
+    full = 0 < room.user_limit <= sum(member != me for member in room.members)
+    return granted.connect and (granted.move_members or not full)
+
+
 def pick_room(interaction: Interaction, room: discord.VoiceChannel | None) -> discord.VoiceChannel:
     """The room given, else the one the member is in, else the one whose chat is used."""
     if room is not None and not room.permissions_for(interaction.user).view_channel:
