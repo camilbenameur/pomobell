@@ -191,6 +191,21 @@ async def test_a_silent_member_is_warned_then_removed(online, clock: Clock):
         assert bot.engine.timer(ROOM).running
 
 
+@asynchronous
+async def test_new_settings_are_shown_on_a_running_timer(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord):
+        await create_timer(discord)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await discord.command(MANAGER, "timer edit", room=ROOM, presence_rounds=1)
+        await eventually(lambda: len(discord.cards()) == 3)
+        card = discord.cards()[-1]
+        assert card["embeds"][0]["title"] == "Focus, round 1 of 4"
+        assert buttons(card) == ["I'm here", "Stop"]
+        assert not card.get("content")  # no notification: the phase is the same
+
+
 # Rights
 
 
