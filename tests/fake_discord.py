@@ -44,7 +44,7 @@ class FakeDiscord:
     commands: list[dict] = field(default_factory=list)
     bot_rights: Permissions = BOT_RIGHTS
     refuse: tuple[str, str] | None = None  # (method, start of path) answered with 403
-    hold: asyncio.Event | None = None  # new messages are answered once it is set
+    hold: asyncio.Event | None = None  # new messages and statuses are answered once it is set
     down: bool = False  # the server is unavailable when the bot connects
     overwrites: dict[int, list[dict]] = field(default_factory=dict)  # by channel
     rooms: tuple[int, ...] = (ROOM, OTHER_ROOM)
@@ -101,6 +101,8 @@ class FakeDiscord:
                 if self.hold:
                     await self.hold.wait()
                 return reply(self._message(int(channel_id), body))
+            case "PUT", ["channels", _, "voice-status"] if self.hold:
+                await self.hold.wait()
             case "POST", ["interactions", interaction_id, _, "callback"]:
                 kind = {"id": interaction_id, "type": 2, "response_message_loading": False}
                 answer = {"interaction": kind}

@@ -3,10 +3,12 @@
 import asyncio
 from contextlib import asynccontextmanager
 from functools import wraps
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import yarl
-from discord import Permissions
+from discord import Permissions, VoiceChannel
 from discord.gateway import DiscordWebSocket
 from discord.http import Route
 
@@ -21,11 +23,13 @@ from fake_discord import (
     eventually,
 )
 from pomobell import bot as bot_module
+from pomobell.bell import Bell
 from pomobell.bot import Pomobell
 from pomobell.engine import Engine
 from pomobell.store import Store, Timer
 
 ANA, BEN, MANAGER = 101, 102, 103
+MANAGE_CHANNELS = Permissions(BOT_RIGHTS.value | Permissions(manage_channels=True).value)
 MINUTE = 60
 
 
@@ -68,6 +72,21 @@ def online(discord_at, database, clock):
     return connect
 
 
+@pytest.fixture
+def bell(monkeypatch):
+    """The bell without its voice connection: it is kept in the first room until released."""
+    bell = SimpleNamespace(visits=[], release=asyncio.Event())
+
+    async def connect(room: VoiceChannel, **_):
+        bell.visits.append(room.id)
+        await bell.release.wait()
+        return SimpleNamespace(disconnect=AsyncMock())
+
+    monkeypatch.setattr(VoiceChannel, "connect", connect)
+    monkeypatch.setattr(Bell, "_play", AsyncMock())
+    return bell
+
+
 async def create_timer(discord: FakeDiscord, **options) -> None:
     """A silent timer, since voice connections are out of reach here."""
     count = len(discord.cards())
@@ -76,8 +95,17 @@ async def create_timer(discord: FakeDiscord, **options) -> None:
     await eventually(lambda: len(discord.cards()) > count)
 
 
+async def shown(bot: Pomobell) -> None:
+    """Wait until every change so far is shown: only the clock of the bot still runs."""
+    await eventually(lambda: len(bot._tasks) == 1)
+
+
 def library(**settings) -> FakeDiscord:
     return FakeDiscord(managers={MANAGER}, **settings)
+
+
+def statuses(discord: FakeDiscord) -> list[str | None]:
+    return [call.body["status"] for call in discord.sent("PUT", f"/channels/{ROOM}/voice-status")]
 
 
 def buttons(message: dict) -> list[str]:
@@ -262,6 +290,21 @@ async def test_a_warning_for_a_room_out_of_the_cache_removes_nobody(
         assert bot.engine.timer(ROOM).running
         assert "Still there?" in text
         assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
+@asynchronous
+async def test_new_settings_are_shown_on_a_running_timer(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord):
+        await create_timer(discord)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await discord.command(MANAGER, "timer edit", room=ROOM, presence_rounds=1)
+        await eventually(lambda: len(discord.cards()) == 3)
+        card = discord.cards()[-1]
+        assert card["embeds"][0]["title"] == "Focus, round 1 of 4"
+        assert buttons(card) == ["I'm here", "Stop"]
+        assert not card.get("content")  # no notification: the phase is the same
 
 
 # Rights
@@ -604,9 +647,48 @@ async def test_a_timer_deleted_while_its_card_is_posted_leaves_no_card(online):
 
 
 @asynchronous
+async def test_a_timer_created_again_gets_no_card_of_the_previous_one(online, clock: Clock):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)  # its answer keeps the others waiting
+        clock.now += 25 * MINUTE
+        await eventually(lambda: bot.engine.timer(ROOM).announced == 1)
+        await discord.click(ANA, "stop")
+        await eventually(lambda: not bot.engine.timer(ROOM).running)
+        await discord.command(MANAGER, "timer delete", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+        await discord.command(MANAGER, "timer create", room=ROOM, focus=50, chime=False)
+        await eventually(lambda: bot.engine.timer(ROOM))
+        discord.hold.set()
+        await eventually(lambda: "50 min" in discord.cards()[-1]["embeds"][0]["description"])
+        await shown(bot)
+        titles = [card["embeds"][0]["title"] for card in discord.cards()]
+        assert titles == ["Timer stopped", "Focus, round 1 of 4", "Timer stopped"]
+
+
+@asynchronous
+async def test_quick_stops_and_starts_end_with_a_single_card(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)  # its answer keeps the others waiting
+        for button in ("stop", "start", "stop", "start", "stop"):
+            await discord.click(ANA, button)
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 7)
+        discord.hold.set()
+        await shown(bot)
+        titles = [card["embeds"][0]["title"] for card in discord.cards()]
+        assert titles == ["Timer stopped", "Focus, round 1 of 4", "Timer stopped"]
+
+
+@asynchronous
 async def test_deleting_a_running_timer_clears_the_channel_status(online):
-    rights = Permissions(BOT_RIGHTS.value | Permissions(manage_channels=True).value)
-    discord = library(voice={ANA: ROOM}, bot_rights=rights)
+    discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
     async with online(discord):
         await create_timer(discord)
         await discord.click(ANA, "start")
@@ -616,6 +698,143 @@ async def test_deleting_a_running_timer_clears_the_channel_status(online):
         await discord.command(MANAGER, "timer delete", room=ROOM)
         await eventually(lambda: len(discord.sent("PUT", status)) == 2)
         assert discord.sent("PUT", status)[1].body == {"status": None}
+
+
+@asynchronous
+async def test_a_timer_deleted_right_after_its_stop_leaves_no_status(online, bell):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bell.visits)
+        await discord.click(ANA, "stop")
+        await eventually(lambda: not bot.engine.timer(ROOM).running)
+        await discord.command(MANAGER, "timer delete", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+        bell.release.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
+async def test_a_timer_created_again_does_not_keep_the_status_of_the_previous_one(online, bell):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bell.visits)
+        await discord.command(MANAGER, "timer delete", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+        await discord.command(MANAGER, "timer create", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM))
+        bell.release.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
+async def test_a_room_is_visited_once_for_all_its_deleted_timers(online, bell):
+    discord = library(voice={ANA: ROOM, BEN: OTHER_ROOM})
+    async with online(discord) as bot:
+        bot.engine.create(Timer(OTHER_ROOM, SERVER))
+        await discord.click(BEN, "start", card_in=OTHER_ROOM)
+        await eventually(lambda: bell.visits)
+        for _ in range(3):
+            await discord.command(MANAGER, "timer create", room=ROOM)
+            await eventually(lambda: bot.engine.timer(ROOM))
+            await discord.click(ANA, "start")
+            await eventually(lambda: bot.engine.timer(ROOM).running)
+            await discord.command(MANAGER, "timer delete", room=ROOM)
+            await eventually(lambda: bot.engine.timer(ROOM) is None)
+        bell.release.set()
+        await shown(bot)
+        assert bell.visits == [OTHER_ROOM, ROOM]
+
+
+@asynchronous
+async def test_a_channel_deleted_before_its_turn_is_not_visited(online, bell):
+    discord = library(voice={ANA: ROOM, BEN: OTHER_ROOM})
+    async with online(discord) as bot:
+        bot.engine.create(Timer(OTHER_ROOM, SERVER))
+        await discord.click(BEN, "start", card_in=OTHER_ROOM)
+        await eventually(lambda: bell.visits)
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bot.engine.timer(ROOM).running)
+        await discord.dispatch("CHANNEL_DELETE", discord._channel(ROOM, 2))
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+        bell.release.set()
+        await shown(bot)
+        assert bell.visits == [OTHER_ROOM]
+
+
+@asynchronous
+async def test_a_stop_that_waits_for_the_bell_outlives_a_new_session(online, bell):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bell.visits)
+        await discord.click(ANA, "stop")
+        await eventually(lambda: not bot.engine.timer(ROOM).running)
+        discord.down = True  # the new session starts without the server
+        await discord._welcome()
+        await eventually(lambda: bot.get_channel(ROOM) is None)
+        bell.release.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
+async def test_quick_stops_and_starts_end_with_a_single_status(online):
+    discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: statuses(discord))
+        for button in ("stop", "start", "stop"):
+            await discord.click(ANA, button)
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 5)
+        discord.hold.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
+async def test_a_stop_during_a_visit_clears_the_status_after_it(online, bell):
+    discord = library(voice={ANA: ROOM}, bot_rights=MANAGE_CHANNELS)
+    async with online(discord) as bot:
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bell.visits)
+        await discord.move(ANA, None)  # nobody left to ring for: the bot stays outside
+        await eventually(lambda: not bot.engine._rooms[ROOM].credited_at)
+        await discord.click(MANAGER, "stop")
+        await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 3)
+        await asyncio.sleep(0.1)  # time for a status that would not wait for the visit
+        bell.release.set()
+        await shown(bot)
+        assert statuses(discord) == ["Focus, round 1 of 4 (25 min)", None]
+
+
+@asynchronous
+async def test_a_status_set_from_outside_does_not_wait_for_another_room(online, bell):
+    discord = library(voice={ANA: ROOM, BEN: OTHER_ROOM}, bot_rights=MANAGE_CHANNELS)
+    async with online(discord) as bot:
+        bot.engine.create(Timer(OTHER_ROOM, SERVER))
+        await discord.click(BEN, "start", card_in=OTHER_ROOM)
+        await eventually(lambda: bell.visits)
+        await create_timer(discord, chime=True)
+        await discord.click(ANA, "start")
+        await eventually(lambda: bot.engine.timer(ROOM).running)
+        await discord.move(ANA, None)
+        await eventually(lambda: not bot.engine._rooms[ROOM].credited_at)
+        await discord.click(MANAGER, "stop")
+        await eventually(lambda: statuses(discord) == [None])  # the bell is still busy
+        bell.release.set()
+        await shown(bot)
+        assert (bell.visits, statuses(discord)) == ([OTHER_ROOM], [None])
 
 
 @asynchronous
