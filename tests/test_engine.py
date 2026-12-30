@@ -251,17 +251,16 @@ def test_a_sign_of_life_from_outside_the_room_is_refused(engine, make_timer):
 def test_a_late_failure_does_not_undo_the_next_warning(engine, clock, make_timer):
     make_timer(presence_rounds=1)
     engine.start(ROOM, {ANA, BEN})
-    changes = []
-    for _ in range(3):
-        clock.now = engine.phase(ROOM).ends_at
-        changes += engine.tick()
-    _, first, second = changes
-    assert first.at_risk == second.at_risk == {ANA, BEN}
+    next_change(engine, clock)
+    first = next_change(engine, clock)
+    engine.here(ROOM, ANA)
+    engine.here(ROOM, BEN)
+    next_change(engine, clock)
+    assert next_change(engine, clock).at_risk == {ANA, BEN}  # a new warning
     engine.not_warned(first)
     engine.here(ROOM, BEN)
-    clock.now = engine.phase(ROOM).ends_at
-    (change,) = engine.tick()
-    assert change.absent == {ANA}
+    next_change(engine, clock)
+    assert next_change(engine, clock).absent == {ANA}
 
 
 def test_a_refused_warning_is_given_again_at_the_next_focus_phase(engine, clock, make_timer):
@@ -271,6 +270,27 @@ def test_a_refused_warning_is_given_again_at_the_next_focus_phase(engine, clock,
     engine.not_warned(next_change(engine, clock))  # the first warning
     # A first warning during a break would leave them the break only.
     assert next_change(engine, clock).at_risk == set()
+    change = next_change(engine, clock)
+    assert (change.absent, change.at_risk) == (set(), {ANA, BEN})
+
+
+def test_a_refused_reminder_keeps_the_warning(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    next_change(engine, clock)  # both are warned
+    engine.not_warned(next_change(engine, clock))  # the reminder
+    engine.here(ROOM, BEN)
+    assert next_change(engine, clock).absent == {ANA}
+
+
+def test_a_warning_refused_after_the_break_began_is_taken_back(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    warning = next_change(engine, clock)
+    next_change(engine, clock)
+    engine.not_warned(warning)
     change = next_change(engine, clock)
     assert (change.absent, change.at_risk) == (set(), {ANA, BEN})
 

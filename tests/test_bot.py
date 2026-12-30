@@ -206,6 +206,21 @@ async def test_a_refused_warning_gives_a_whole_round_from_the_next_one(online, c
         assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
 
 
+@asynchronous
+async def test_a_refused_reminder_keeps_the_warning(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await next_card(bot, discord, clock, 25)
+        assert "Still there?" in await next_card(bot, discord, clock, 5)
+        await next_card(bot, discord, clock, 25, refused=True)  # the reminder
+        discord.refuse = None
+        clock.now += 5 * MINUTE
+        await eventually(lambda: len(discord.sent("PATCH", f"/guilds/{SERVER}/members/")) == 2)
+
+
 # Rights
 
 

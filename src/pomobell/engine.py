@@ -28,6 +28,7 @@ class Occupancy:
     credited_at: dict[int, int] = field(default_factory=dict)  # focus time is stored up to there
     seen_in: dict[int, int] = field(default_factory=dict)  # round of the last sign of life
     warned: frozenset[int] = frozenset()  # told at a focus phase that they may leave
+    warned_by: int = 0  # number of that phase
     known: bool = True  # False from the start of the bot until Discord tells who is there
 
 
@@ -180,8 +181,13 @@ class Engine:
 
     def not_warned(self, change: Change) -> None:
         """The announcement did not reach the room: nobody may be removed because of it."""
-        if self.is_current(change):
-            self._rooms[change.timer.channel_id].warned -= change.at_risk
+        timer = self._timers.get(change.timer.channel_id)
+        if timer is None or timer.started_at != change.timer.started_at:
+            return
+        room = self._rooms[timer.channel_id]
+        # A lost reminder takes nothing back, a lost warning does even after the break began.
+        if room.warned_by == change.timer.announced:
+            room.warned -= change.at_risk
 
     # Internals
 
@@ -217,6 +223,8 @@ class Engine:
             else:  # a reminder: a first warning here would leave them the break only
                 at_risk = room.warned & silent
         room.warned = at_risk
+        if phase.kind is Kind.FOCUS:
+            room.warned_by = phase.number
         people = frozenset(room.credited_at)
         if people == absent:  # nobody left, or nobody at all
             return self._end(timer, absent)
