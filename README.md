@@ -37,7 +37,7 @@ You need a Discord application and [uv](https://docs.astral.sh/uv/), which downl
    docker compose up -d
    ```
 
-   On Windows on ARM64, use Docker or an x86-64 Python, because davey, a dependency, has no package for that system:
+   On Windows on ARM64, use Docker or an x86-64 Python, because the version of davey that the bot needs has no package for that system:
 
    ```bash
    uv run --python cpython-3.14-windows-x86_64 --env-file .env pomobell
