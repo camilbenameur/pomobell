@@ -107,8 +107,12 @@ def require_occupant(interaction: Interaction, room: discord.VoiceChannel) -> No
         raise Refusal(f"Join {room.mention} first.")
 
 
-def require_bot_rights(room: discord.VoiceChannel, timer: Timer) -> None:
+def require_bot_rights(
+    room: discord.VoiceChannel, timer: Timer, bell_turned_off: bool = False
+) -> None:
     needed = ["view_channel", "connect", "send_messages", "embed_links"]
+    if bell_turned_off:  # the way out when the bot can no longer enter the room
+        needed.remove("connect")
     if timer.chime:
         needed += ["speak", "set_voice_channel_status"]
     # For the presence check, and for the bell to get into a room that is full.
@@ -260,8 +264,9 @@ class TimerCommands(app_commands.Group):
             "presence_rounds": presence_rounds,
         }
         settings = given(switches) | {"schedule": replace(timer.schedule, **given(durations))}
-        require_bot_rights(room, replace(timer, **settings))
-        silenced = timer.running and timer.chime and chime is False
+        bell_turned_off = timer.chime and chime is False
+        require_bot_rights(room, replace(timer, **settings), bell_turned_off)
+        silenced = timer.running and bell_turned_off
         change = bot.engine.edit(room.id, **settings)
         if silenced:  # before the answer, which can fail: the same edit again would not clear it
             bot.clear_status(room)

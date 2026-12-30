@@ -381,6 +381,33 @@ async def test_a_silent_timer_needs_connect_for_its_card(online):
 
 
 @asynchronous
+@pytest.mark.parametrize("running", [False, True])
+async def test_the_bell_can_be_turned_off_once_the_bot_has_lost_connect(online, running):
+    deny = str(Permissions(connect=True).value)
+    the_bot = {"id": str(BOT), "type": 1, "allow": "0", "deny": deny}
+    discord = library(voice={ANA: ROOM}, overwrites={ROOM: [the_bot]})
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER))
+        if running:
+            bot.engine.start(ROOM, {ANA})
+        await discord.command(MANAGER, "timer edit", ping=False, room=ROOM)
+        await eventually(discord.answers)
+        assert ": Connect," in discord.answers()[-1]  # the bell would stay on
+        await discord.command(MANAGER, "timer edit", chime=False, room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert discord.answers()[-1].startswith(f"Timer changed in <#{ROOM}>")
+        assert not bot.engine.timer(ROOM).chime
+        await shown(bot)
+        assert visits == []  # no last visit to a room the bot cannot enter
+
+
+@asynchronous
 async def test_the_permissions_the_bot_lacks_are_named(online):
     rights = Permissions(BOT_RIGHTS.value & ~Permissions(speak=True, move_members=True).value)
     everyone_speaks = [{"id": str(SERVER), "type": 0, "allow": "0", "deny": str(1 << 21)}]
