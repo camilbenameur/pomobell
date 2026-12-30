@@ -16,6 +16,7 @@ from pomobell.commands import (
     FocusCommands,
     PomodoroCommands,
     TimerCommands,
+    can_enter,
     on_error,
     people_in,
 )
@@ -168,6 +169,20 @@ class Pomobell(discord.Client):
                 return
             self.engine.set_card(channel.id, message.id)
             await self._delete_card(channel, timer.card_id)
+
+    def clear_status(self, channel: discord.VoiceChannel) -> None:
+        """One last visit once the bell is turned off. Without Manage Channels, the status can
+        only be cleared from inside the room, where a silent timer no longer goes."""
+        if channel.permissions_for(channel.guild.me).manage_channels or not people_in(channel):
+            return  # the next phase updates the status, or Discord drops it with the last member
+        if not can_enter(channel):  # the other rooms would wait for a connection bound to fail
+            return
+
+        def still_silent() -> bool:
+            timer = self.engine.timer(channel.id)
+            return timer is None or not timer.chime
+
+        self._spawn(self.bell.visit(channel, None, None, still_silent))
 
     async def remove_timer(self, channel: discord.VoiceChannel) -> None:
         change = self.engine.stop(channel.id)

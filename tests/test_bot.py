@@ -218,6 +218,122 @@ async def test_the_permissions_the_bot_lacks_are_named(online):
         assert bot.engine.timers() == []
 
 
+@asynchronous
+async def test_a_bell_in_a_room_with_a_user_limit_needs_move_members(online):
+    rights = Permissions(BOT_RIGHTS.value & ~Permissions(move_members=True).value)
+    discord = library(bot_rights=rights, user_limit=5)
+    async with online(discord) as bot:
+        for options in ({}, {"presence_rounds": 1}):
+            await discord.command(MANAGER, "timer create", room=ROOM, **options)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert all(text.endswith(": Move Members.") for text in discord.answers())
+        assert bot.engine.timers() == []
+        await discord.command(MANAGER, "timer create", room=ROOM, chime=False)
+        await eventually(lambda: bot.engine.timer(ROOM))
+
+
+@asynchronous
+async def test_a_bell_alone_does_not_need_move_members(online):
+    rights = Permissions(BOT_RIGHTS.value & ~Permissions(move_members=True).value)
+    discord = library(bot_rights=rights)
+    async with online(discord) as bot:
+        await discord.command(MANAGER, "timer create", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM))
+
+
+@asynchronous
+@pytest.mark.parametrize("new_durations", [{}, {"focus": 50}])
+async def test_turning_the_bell_off_clears_the_channel_status(online, new_durations):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *details):
+            visits.append((channel.id, *details))
+
+        bot.bell.visit = visit  # voice connections are out of reach here
+        bot.engine.create(Timer(ROOM, SERVER))
+        bot.engine.start(ROOM, {ANA})
+        await discord.command(MANAGER, "timer edit", room=ROOM, chime=False, **new_durations)
+        await eventually(lambda: discord.cards())
+        ((room, sound, status, still_wanted),) = visits
+        assert (room, sound, status, still_wanted()) == (ROOM, None, None, True)
+        bot.engine.edit(ROOM, chime=True)  # while the visit waits for its turn
+        assert not still_wanted()
+
+
+@asynchronous
+@pytest.mark.parametrize("case", ["the bot manages channels", "stopped", "already silent", "empty"])
+async def test_a_bell_turned_off_makes_no_visit_without_a_status_to_clear(online, case):
+    manages = Permissions(manage_channels=case == "the bot manages channels")
+    rights = Permissions(BOT_RIGHTS.value | manages.value)
+    discord = library(voice={} if case == "empty" else {ANA: ROOM}, bot_rights=rights)
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER, chime=case != "already silent"))
+        if case != "stopped":
+            bot.engine.start(ROOM, {ANA})
+        await discord.command(MANAGER, "timer edit", room=ROOM, chime=False)
+        await eventually(lambda: discord.cards())  # sent after the visit, if there was one
+        assert visits == []
+
+
+@asynchronous
+@pytest.mark.parametrize(
+    ("lost", "user_limit", "visited"),
+    [
+        ("connect", 0, False),
+        ("move_members", 1, False),  # full
+        ("move_members", 2, True),
+        ("speak", 1, True),  # full, but the bot can move members
+    ],
+)
+async def test_the_last_visit_is_only_made_to_a_room_the_bot_can_enter(
+    online, lost, user_limit, visited
+):
+    deny = str(Permissions(**{lost: True}).value)
+    the_bot = {"id": str(BOT), "type": 1, "allow": "0", "deny": deny}
+    voice = {ANA: ROOM, BOT: ROOM}  # the bot still rings: it leaves before the last visit
+    discord = library(voice=voice, overwrites={ROOM: [the_bot]}, user_limit=user_limit)
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER))
+        bot.engine.start(ROOM, {ANA})
+        bot.engine.edit(ROOM, chime=False)
+        bot.clear_status(bot.get_channel(ROOM))
+        await asyncio.sleep(0)  # the visit starts, if there is one
+        assert visits == [ROOM] * visited
+
+
+@asynchronous
+async def test_the_status_is_cleared_even_when_the_command_cannot_be_answered(online):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        visits = []
+
+        async def visit(channel, *_):
+            visits.append(channel.id)
+
+        bot.bell.visit = visit
+        bot.engine.create(Timer(ROOM, SERVER))
+        bot.engine.start(ROOM, {ANA})
+        discord.refuse = ("POST", "/interactions/")
+        await discord.command(MANAGER, "timer edit", room=ROOM, chime=False)
+        await eventually(lambda: not bot.engine.timer(ROOM).chime)
+        await eventually(lambda: discord.sent("POST", "/interactions/"))
+        await eventually(lambda: visits == [ROOM])
+
+
 # Trouble
 
 

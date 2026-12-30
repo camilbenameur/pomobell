@@ -67,7 +67,7 @@ Settings of `/timer create` and `/timer edit`:
 | `auto_start` | on | Start when somebody enters the empty room |
 | `chime` | on | Join the room and ring |
 | `ping` | on | Mention the people in the room |
-| `presence_rounds` | 0 | Rounds without a sign of life before a warning; the member is removed one round later. 0 for never |
+| `presence_rounds` | 0 | Full rounds without a sign of life before the member is removed, with a warning one round earlier (with 1, everybody is asked at every round, 40 people at most). 0 for never |
 | `room` | your channel | The voice channel |
 
 ## How it works
@@ -94,9 +94,9 @@ bell.py       joining a voice channel and ringing
 |---|---|
 | View Channel, Send Messages, Embed Links | The card |
 | Connect, Speak, Set Voice Channel Status | The bell and the channel status |
-| Move Members | Only for the presence check |
+| Move Members | The presence check, and the bell in a voice channel that has a user limit |
 
-With `chime` off the bot does not enter the room, and Discord then asks for Manage Channels to set the status. Without that permission, the status is simply left alone.
+With `chime` off the bot does not enter the room, and Discord then asks for Manage Channels to set the status. Without that permission, the status is left alone, after one last silent visit to clear it if `chime` is turned off during a session and the bot can still enter the room.
 
 ## Data
 
@@ -106,6 +106,7 @@ The database holds the settings of the timers and, for each member, the number o
 
 - A bot has one voice connection per server: when several rooms change phase at the same second, they ring one after the other.
 - If the bot crashes, the focus time of the phase in progress is lost, up to one phase per member. A normal stop loses nothing.
+- The presence check warns at most 40 people per round, the longest silent first. The others are warned, and removed, in later rounds.
 - While the bot is cut off from Discord, members are assumed to stay where they were.
 - Days are UTC days.
 - One process, one SQLite file. No sharding, which Discord requires from 2,500 servers.

@@ -36,7 +36,7 @@ SETTINGS = {
     "auto_start": "Start when somebody enters the empty room",
     "chime": "Join the room and ring at every phase change",
     "ping": "Mention the people in the room at every phase change",
-    "presence_rounds": "Rounds without a sign of life before a warning, then removal (0: never)",
+    "presence_rounds": "Full silent rounds before removal, warned one round earlier (0: never)",
     "room": "Voice channel (default: the one you are in)",
 }
 
@@ -65,6 +65,14 @@ async def answer(interaction: Interaction, text: str) -> None:
 
 def people_in(room: discord.VoiceChannel) -> set[int]:
     return {member.id for member in room.members if not member.bot}
+
+
+def can_enter(room: discord.VoiceChannel) -> bool:
+    """False if Discord would refuse the bot: no Connect, or a full room without Move Members."""
+    me = room.guild.me
+    granted = room.permissions_for(me)
+    full = 0 < room.user_limit <= sum(member != me for member in room.members)
+    return granted.connect and (granted.move_members or not full)
 
 
 def pick_room(interaction: Interaction, room: discord.VoiceChannel | None) -> discord.VoiceChannel:
@@ -103,7 +111,8 @@ def require_bot_rights(room: discord.VoiceChannel, timer: Timer) -> None:
     needed = ["view_channel", "send_messages", "embed_links"]
     if timer.chime:
         needed += ["connect", "speak", "set_voice_channel_status"]
-    if timer.presence_rounds > 0:
+    # For the presence check, and for the bell to get into a room that is full.
+    if timer.presence_rounds > 0 or (timer.chime and room.user_limit):
         needed.append("move_members")
     granted = room.permissions_for(room.guild.me)
     missing = [name for name in needed if not getattr(granted, name)]
@@ -252,7 +261,10 @@ class TimerCommands(app_commands.Group):
         }
         settings = given(switches) | {"schedule": replace(timer.schedule, **given(durations))}
         require_bot_rights(room, replace(timer, **settings))
+        silenced = timer.running and timer.chime and chime is False
         change = bot.engine.edit(room.id, **settings)
+        if silenced:  # before the answer, which can fail: the same edit again would not clear it
+            bot.clear_status(room)
         restarted = " It starts again from the first round." if change else ""
         schedule = bot.engine.timer(room.id).schedule
         await answer(

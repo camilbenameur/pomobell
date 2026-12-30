@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import ROOM, SCHEDULE, SERVER
+from pomobell import card
 from pomobell.engine import Engine
 from pomobell.schedule import Kind
 from pomobell.store import DAY, Store, Timer
@@ -206,6 +207,44 @@ def test_nobody_leaves_without_a_warning_first(engine, clock, make_timer):
     pytest.fail("nobody was removed")
 
 
+def test_a_crowd_is_warned_in_turns_one_round_before_leaving(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    crowd = set(range(1000, 1060))  # more than one announcement can mention
+    change = engine.start(ROOM, crowd)
+    told_at, removed = {}, set()
+    for _ in range(12):  # twice what it takes
+        if change.phase is None:
+            break
+        clock.now = change.phase.ends_at
+        (change,) = engine.tick()
+        for user_id in change.absent:
+            assert clock.now - told_at[user_id] >= SCHEDULE.focus + SCHEDULE.short_break
+            engine.leave(ROOM, user_id)
+        removed |= change.absent
+        for line in (card.mentions(change) or "").splitlines():
+            if "Still there?" in line:
+                for user_id in crowd:
+                    if f"<@{user_id}>" in line:
+                        told_at.setdefault(user_id, clock.now)
+    assert removed == crowd
+
+
+def test_people_who_answer_do_not_hide_a_silent_member(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    present, silent = set(range(1000, 1040)), {2000}
+    change = engine.start(ROOM, present | silent)
+    for _ in range(8):
+        clock.now = change.phase.ends_at
+        (change,) = engine.tick()
+        if change.absent:
+            assert change.absent == silent
+            return
+        if change.phase.kind is not Kind.FOCUS:
+            for user_id in present:
+                engine.here(ROOM, user_id)
+    pytest.fail("the silent member was never removed")
+
+
 def test_a_sign_of_life_in_every_round_is_enough(engine, clock, make_timer):
     make_timer(presence_rounds=1)
     engine.start(ROOM, {ANA})
@@ -305,6 +344,29 @@ def test_nobody_leaves_without_a_warning_even_after_a_freeze(engine, clock, make
     clock.now = change.phase.ends_at
     (change,) = engine.tick()
     assert ANA in change.absent | change.at_risk
+
+
+def answer(engine, user_id):
+    engine.here(ROOM, user_id)
+
+
+def leave_and_come_back(engine, user_id):
+    engine.leave(ROOM, user_id)
+    engine.join(ROOM, user_id, {ANA, BEN})
+
+
+@pytest.mark.parametrize("sign_of_life", [answer, leave_and_come_back])
+def test_a_sign_of_life_cancels_the_warning_even_before_a_freeze(
+    engine, clock, make_timer, sign_of_life
+):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    clock.now += SCHEDULE.focus + SCHEDULE.short_break
+    assert engine.tick()[0].at_risk == {ANA, BEN}
+    sign_of_life(engine, ANA)
+    clock.now += SCHEDULE.cycle  # two rounds later, the announcements between them missed
+    (change,) = engine.tick()
+    assert (change.absent, change.at_risk) == ({BEN}, {ANA})
 
 
 def test_a_room_whose_content_is_unknown_is_not_taken_for_empty(
