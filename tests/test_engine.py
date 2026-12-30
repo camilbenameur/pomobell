@@ -301,14 +301,15 @@ def test_only_the_last_of_quick_stops_and_starts_is_current(engine, make_timer):
     assert [engine.is_current(change) for change in changes] == [False] * 5 + [True]
 
 
-def test_only_the_last_change_of_deleted_timers_stays_current(engine, make_timer):
+def test_the_last_stop_of_a_deleted_timer_counts_for_the_status_only(engine, make_timer):
     changes = []
     for _ in range(2):
         make_timer()
         changes += [engine.start(ROOM, {ANA}), engine.stop(ROOM)]
         engine.delete(ROOM)
-    make_timer()  # keeps the rank: the last stop may still have to clear the channel status
-    assert [engine.is_current(change) for change in changes] == [False] * 3 + [True]
+    make_timer()
+    assert not any(engine.is_current(change) for change in changes)  # no card comes back
+    assert [engine.is_last_change(change) for change in changes] == [False] * 3 + [True]
 
 
 # Freezes, restarts and repeated events

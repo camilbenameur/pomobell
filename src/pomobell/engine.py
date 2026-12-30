@@ -38,7 +38,9 @@ class Engine:
         self._clock = clock
         self._timers = {timer.channel_id: timer for timer in store.timers()}
         self._rooms = {channel_id: Occupancy(known=False) for channel_id in self._timers}
-        self._turns: dict[int, int] = {}  # kept when a timer is deleted: the rank never goes back
+        # By room, and kept when a timer is deleted: the rank never goes back.
+        self._turns: dict[int, int] = {}  # of the last change or new timer, for the cards
+        self._changes: dict[int, int] = {}  # of the last change, for the channel status
 
     def now(self) -> int:
         return int(self._clock())
@@ -50,16 +52,20 @@ class Engine:
         return list(self._timers.values())
 
     def is_current(self, change: Change) -> bool:
-        """False once a later change has replaced it, or while the room has no timer."""
+        """False once a later change or timer has replaced it, or while the room has no timer."""
         channel_id = change.timer.channel_id
         return channel_id in self._timers and self.turn(channel_id) == change.turn
 
+    def is_last_change(self, change: Change) -> bool:
+        """True until a stop, a start or a phase replaces it, even once its timer is deleted."""
+        return self._changes.get(change.timer.channel_id, 0) == change.turn
+
     def turn(self, channel_id: int) -> int:
-        """The rank of the last change of this room."""
+        """The rank of the last change or new timer of this room."""
         return self._turns.get(channel_id, 0)
 
     def _next_turn(self, channel_id: int) -> int:
-        self._turns[channel_id] = self.turn(channel_id) + 1
+        self._turns[channel_id] = self._changes[channel_id] = self.turn(channel_id) + 1
         return self._turns[channel_id]
 
     def phase(self, channel_id: int) -> Phase | None:
@@ -91,6 +97,8 @@ class Engine:
             raise ValueError("this channel already has a timer")
         self._save(timer)
         self._rooms[timer.channel_id] = Occupancy()
+        # No card of an earlier timer comes back. Its last stop still clears the status.
+        self._turns[timer.channel_id] = self.turn(timer.channel_id) + 1
 
     def edit(self, channel_id: int, **settings: object) -> Change | None:
         """Change the settings. New durations restart a running timer at its first focus phase."""

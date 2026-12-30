@@ -186,8 +186,7 @@ class Pomobell(discord.Client):
     async def _ring(self, channel: discord.VoiceChannel, change: Change) -> None:
         def still_wanted() -> bool:
             # The last stop clears the status even if its timer is deleted meanwhile.
-            is_last = self.engine.turn(channel.id) == change.turn
-            return is_last and not self._is_gone(channel)
+            return self.engine.is_last_change(change) and not self._is_gone(channel)
 
         timer, phase = change.timer, change.phase
         status = card.status(timer.schedule, phase) if phase else None

@@ -385,6 +385,29 @@ async def test_a_timer_deleted_while_its_card_is_posted_leaves_no_card(online):
 
 
 @asynchronous
+async def test_a_timer_created_again_gets_no_card_of_the_previous_one(online, clock: Clock):
+    discord = library(voice={ANA: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        discord.hold = asyncio.Event()
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)  # its answer keeps the others waiting
+        clock.now += 25 * MINUTE
+        await eventually(lambda: bot.engine.timer(ROOM).announced == 1)
+        await discord.click(ANA, "stop")
+        await eventually(lambda: not bot.engine.timer(ROOM).running)
+        await discord.command(MANAGER, "timer delete", room=ROOM)
+        await eventually(lambda: bot.engine.timer(ROOM) is None)
+        await discord.command(MANAGER, "timer create", room=ROOM, focus=50, chime=False)
+        await eventually(lambda: bot.engine.timer(ROOM))
+        discord.hold.set()
+        await eventually(lambda: "50 min" in discord.cards()[-1]["embeds"][0]["description"])
+        await shown(bot)
+        titles = [card["embeds"][0]["title"] for card in discord.cards()]
+        assert titles == ["Timer stopped", "Focus, round 1 of 4", "Timer stopped"]
+
+
+@asynchronous
 async def test_quick_stops_and_starts_end_with_a_single_card(online):
     discord = library(voice={ANA: ROOM})
     async with online(discord) as bot:
