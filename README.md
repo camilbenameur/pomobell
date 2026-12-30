@@ -13,7 +13,7 @@
 
 ## Run it
 
-You need a Discord application, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later. FFmpeg is not needed.
+You need a Discord application and [uv](https://docs.astral.sh/uv/), which downloads Python 3.14 if it is missing (if yours may not, add `--python 3.12` or `--python 3.13`, whichever you have, after each `uv run`). FFmpeg is not needed.
 
 1. In the [developer portal](https://discord.com/developers/applications), create an application, then copy the token from **Bot > Reset Token**.
 2. Get the code:
@@ -35,6 +35,12 @@ You need a Discord application, [uv](https://docs.astral.sh/uv/) and Python 3.12
 
    ```bash
    docker compose up -d
+   ```
+
+   On Windows on ARM64, use Docker or an x86-64 Python, because the version of davey that the bot needs has no package for that system:
+
+   ```bash
+   uv run --python cpython-3.14-windows-x86_64 --env-file .env pomobell
    ```
 
 4. Invite it with this link, after replacing `APPLICATION_ID`:
