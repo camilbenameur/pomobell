@@ -182,6 +182,30 @@ async def test_nobody_is_removed_when_the_warning_was_not_posted(online, clock: 
         assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
 
 
+async def next_card(bot, discord: FakeDiscord, clock, minutes: int, *, refused=False) -> str:
+    """Move to the next phase and return the text above its card."""
+    count = len(discord.cards())
+    discord.refuse = ("POST", f"/channels/{ROOM}/messages") if refused else None
+    clock.now += minutes * MINUTE
+    await eventually(lambda: len(discord.cards()) > count)
+    await eventually(lambda: not bot._cards[ROOM].locked())  # the answer has come back
+    return discord.cards()[-1]["content"]
+
+
+@asynchronous
+async def test_a_refused_warning_gives_a_whole_round_from_the_next_one(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await next_card(bot, discord, clock, 25)
+        await next_card(bot, discord, clock, 5, refused=True)  # the first warning
+        assert "Still there?" not in await next_card(bot, discord, clock, 25)
+        assert "Still there?" in await next_card(bot, discord, clock, 5)
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
 # Rights
 
 

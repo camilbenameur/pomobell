@@ -169,6 +169,13 @@ def test_sync_replaces_the_people_known_before_a_disconnection(engine, clock, ma
 # Presence
 
 
+def next_change(engine, clock):
+    """What the next phase announces."""
+    clock.now = engine.phase(ROOM).ends_at
+    (change,) = engine.tick()
+    return change
+
+
 def rounds_until_removed(engine, clock, user_id, limit=10):
     for round_ in range(1, limit):
         clock.now = engine.phase(ROOM).ends_at
@@ -255,6 +262,29 @@ def test_a_late_failure_does_not_undo_the_next_warning(engine, clock, make_timer
     clock.now = engine.phase(ROOM).ends_at
     (change,) = engine.tick()
     assert change.absent == {ANA}
+
+
+def test_a_refused_warning_is_given_again_at_the_next_focus_phase(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    engine.not_warned(next_change(engine, clock))  # the first warning
+    # A first warning during a break would leave them the break only.
+    assert next_change(engine, clock).at_risk == set()
+    change = next_change(engine, clock)
+    assert (change.absent, change.at_risk) == (set(), {ANA, BEN})
+
+
+def test_nobody_is_removed_during_a_break(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA})
+    next_change(engine, clock)
+    next_change(engine, clock)  # warned
+    # The bot sleeps through a long break and a focus phase, and wakes in a break.
+    clock.now += SCHEDULE.long_break + 2 * SCHEDULE.focus
+    (change,) = engine.tick()
+    assert (change.phase.kind, change.absent) == (Kind.BREAK, set())
+    assert next_change(engine, clock).absent == {ANA}
 
 
 # Settings

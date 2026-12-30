@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 
-from pomobell.schedule import Phase
+from pomobell.schedule import Kind, Phase
 from pomobell.store import DAY, Store, Timer
 
 
@@ -27,7 +27,7 @@ class Occupancy:
 
     credited_at: dict[int, int] = field(default_factory=dict)  # focus time is stored up to there
     seen_in: dict[int, int] = field(default_factory=dict)  # round of the last sign of life
-    warned: frozenset[int] = frozenset()  # told in the last announcement that they may leave
+    warned: frozenset[int] = frozenset()  # told at a focus phase that they may leave
     known: bool = True  # False from the start of the bot until Discord tells who is there
 
 
@@ -210,9 +210,12 @@ class Engine:
         absent = at_risk = frozenset()
         if timer.presence_rounds > 0:
             limit = phase.round - timer.presence_rounds
-            absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
-            at_risk = frozenset(u for u, seen_in in room.seen_in.items() if seen_in <= limit)
-            at_risk -= absent
+            silent = frozenset(u for u, seen_in in room.seen_in.items() if seen_in <= limit)
+            if phase.kind is Kind.FOCUS:
+                absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
+                at_risk = silent - absent
+            else:  # a reminder: a first warning here would leave them the break only
+                at_risk = room.warned & silent
         room.warned = at_risk
         people = frozenset(room.credited_at)
         if people == absent:  # nobody left, or nobody at all
