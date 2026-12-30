@@ -108,6 +108,8 @@ With `chime` off the bot does not enter the room, and Discord then asks for Mana
 
 The database holds the settings of the timers and, for each member, the number of focus seconds per day. No names, no messages. `/focus forget` erases a member's data in a server, and removing the bot from a server erases everything about it, provided that the bot is running at that moment.
 
+With Docker Compose, the database is `/data/pomobell.db` in the `data` volume, and `POMOBELL_DB` in `.env` is ignored. If you had set it to another file under `/data`, that file is still in the volume: write its path in `compose.yaml` to keep using it.
+
 ## Limits
 
 - A bot has one voice connection per server: when several rooms change phase at the same second, they ring one after the other.
