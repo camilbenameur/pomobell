@@ -36,7 +36,7 @@ SETTINGS = {
     "auto_start": "Start when somebody enters the empty room",
     "chime": "Join the room and ring at every phase change",
     "ping": "Mention the people in the room at every phase change",
-    "presence_rounds": "Rounds without a sign of life before a warning, then removal (0: never)",
+    "presence_rounds": "Full silent rounds before removal, warned one round earlier (0: never)",
     "room": "Voice channel (default: the one you are in)",
 }
 
@@ -65,6 +65,14 @@ async def answer(interaction: Interaction, text: str) -> None:
 
 def people_in(room: discord.VoiceChannel) -> set[int]:
     return {member.id for member in room.members if not member.bot}
+
+
+def can_enter(room: discord.VoiceChannel) -> bool:
+    """False if Discord would refuse the bot: no Connect, or a full room without Move Members."""
+    me = room.guild.me
+    granted = room.permissions_for(me)
+    full = 0 < room.user_limit <= sum(member != me for member in room.members)
+    return granted.connect and (granted.move_members or not full)
 
 
 def pick_room(interaction: Interaction, room: discord.VoiceChannel | None) -> discord.VoiceChannel:
@@ -99,11 +107,16 @@ def require_occupant(interaction: Interaction, room: discord.VoiceChannel) -> No
         raise Refusal(f"Join {room.mention} first.")
 
 
-def require_bot_rights(room: discord.VoiceChannel, timer: Timer) -> None:
-    needed = ["view_channel", "send_messages", "embed_links"]
+def require_bot_rights(
+    room: discord.VoiceChannel, timer: Timer, bell_turned_off: bool = False
+) -> None:
+    needed = ["view_channel", "connect", "send_messages", "embed_links"]
+    if bell_turned_off:  # the way out when the bot can no longer enter the room
+        needed.remove("connect")
     if timer.chime:
-        needed += ["connect", "speak", "set_voice_channel_status"]
-    if timer.presence_rounds > 0:
+        needed += ["speak", "set_voice_channel_status"]
+    # For the presence check, and for the bell to get into a room that is full.
+    if timer.presence_rounds > 0 or (timer.chime and room.user_limit):
         needed.append("move_members")
     granted = room.permissions_for(room.guild.me)
     missing = [name for name in needed if not getattr(granted, name)]
@@ -251,8 +264,12 @@ class TimerCommands(app_commands.Group):
             "presence_rounds": presence_rounds,
         }
         settings = given(switches) | {"schedule": replace(timer.schedule, **given(durations))}
-        require_bot_rights(room, replace(timer, **settings))
+        bell_turned_off = timer.chime and chime is False
+        require_bot_rights(room, replace(timer, **settings), bell_turned_off)
+        silenced = timer.running and bell_turned_off
         change = bot.engine.edit(room.id, **settings)
+        if silenced:  # before the answer, which can fail: the same edit again would not clear it
+            bot.clear_status(room)
         restarted = " It starts again from the first round." if change else ""
         schedule = bot.engine.timer(room.id).schedule
         await answer(
@@ -280,15 +297,21 @@ class PomodoroCommands(app_commands.Group):
     def __init__(self) -> None:
         super().__init__(name="pomodoro", description="Use the timer of the room you are in")
 
-    @app_commands.command(name="start", description="Start the timer of your room")
-    async def start_(self, interaction: Interaction) -> None:
-        room = pick_room(interaction, None)
+    @app_commands.command(name="start", description="Start the timer of a room")
+    @app_commands.describe(room=SETTINGS["room"])
+    async def start_(
+        self, interaction: Interaction, room: discord.VoiceChannel | None = None
+    ) -> None:
+        room = pick_room(interaction, room)
         start(interaction, room)
         await answer(interaction, f"Timer started in {room.mention}.")
 
-    @app_commands.command(name="stop", description="Stop the timer of your room")
-    async def stop_(self, interaction: Interaction) -> None:
-        room = pick_room(interaction, None)
+    @app_commands.command(name="stop", description="Stop the timer of a room")
+    @app_commands.describe(room=SETTINGS["room"])
+    async def stop_(
+        self, interaction: Interaction, room: discord.VoiceChannel | None = None
+    ) -> None:
+        room = pick_room(interaction, room)
         stop(interaction, room)
         await answer(interaction, f"Timer stopped in {room.mention}.")
 
@@ -328,7 +351,9 @@ class FocusCommands(app_commands.Group):
         days = None if all_time else WEEK_DAYS
         ranking = interaction.client.engine.leaderboard(interaction.guild_id, days)
         if not ranking:
-            raise Refusal("Nobody has focused yet.")
+            if all_time:
+                raise Refusal("Nobody has focused yet.")
+            raise Refusal(f"Nobody has focused in the last {WEEK_DAYS} days. Try `all_time`.")
         lines = [
             f"{rank}. <@{user_id}> {card.duration(seconds)}"
             for rank, (user_id, seconds) in enumerate(ranking, start=1)

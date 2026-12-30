@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import ROOM, SCHEDULE, SERVER
+from pomobell import card
 from pomobell.engine import Engine
 from pomobell.schedule import Kind
 from pomobell.store import DAY, Store, Timer
@@ -169,6 +170,13 @@ def test_sync_replaces_the_people_known_before_a_disconnection(engine, clock, ma
 # Presence
 
 
+def next_change(engine, clock):
+    """What the next phase announces."""
+    clock.now = engine.phase(ROOM).ends_at
+    (change,) = engine.tick()
+    return change
+
+
 def rounds_until_removed(engine, clock, user_id, limit=10):
     for round_ in range(1, limit):
         clock.now = engine.phase(ROOM).ends_at
@@ -206,6 +214,44 @@ def test_nobody_leaves_without_a_warning_first(engine, clock, make_timer):
     pytest.fail("nobody was removed")
 
 
+def test_a_crowd_is_warned_in_turns_one_round_before_leaving(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    crowd = set(range(1000, 1060))  # more than one announcement can mention
+    change = engine.start(ROOM, crowd)
+    told_at, removed = {}, set()
+    for _ in range(12):  # twice what it takes
+        if change.phase is None:
+            break
+        clock.now = change.phase.ends_at
+        (change,) = engine.tick()
+        for user_id in change.absent:
+            assert clock.now - told_at[user_id] >= SCHEDULE.focus + SCHEDULE.short_break
+            engine.leave(ROOM, user_id)
+        removed |= change.absent
+        for line in (card.mentions(change) or "").splitlines():
+            if "Still there?" in line:
+                for user_id in crowd:
+                    if f"<@{user_id}>" in line:
+                        told_at.setdefault(user_id, clock.now)
+    assert removed == crowd
+
+
+def test_people_who_answer_do_not_hide_a_silent_member(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    present, silent = set(range(1000, 1040)), {2000}
+    change = engine.start(ROOM, present | silent)
+    for _ in range(8):
+        clock.now = change.phase.ends_at
+        (change,) = engine.tick()
+        if change.absent:
+            assert change.absent == silent
+            return
+        if change.phase.kind is not Kind.FOCUS:
+            for user_id in present:
+                engine.here(ROOM, user_id)
+    pytest.fail("the silent member was never removed")
+
+
 def test_a_sign_of_life_in_every_round_is_enough(engine, clock, make_timer):
     make_timer(presence_rounds=1)
     engine.start(ROOM, {ANA})
@@ -239,6 +285,65 @@ def test_a_sign_of_life_from_outside_the_room_is_refused(engine, make_timer):
     engine.start(ROOM, {ANA})
     assert engine.here(ROOM, ANA)
     assert not engine.here(ROOM, BEN)
+
+
+def test_a_late_failure_does_not_undo_the_next_warning(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    first = next_change(engine, clock)
+    engine.here(ROOM, ANA)
+    engine.here(ROOM, BEN)
+    next_change(engine, clock)
+    assert next_change(engine, clock).at_risk == {ANA, BEN}  # a new warning
+    engine.not_warned(first)
+    engine.here(ROOM, BEN)
+    next_change(engine, clock)
+    assert next_change(engine, clock).absent == {ANA}
+
+
+def test_a_refused_warning_is_given_again_at_the_next_focus_phase(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    engine.not_warned(next_change(engine, clock))  # the first warning
+    # A first warning during a break would leave them the break only.
+    assert next_change(engine, clock).at_risk == set()
+    change = next_change(engine, clock)
+    assert (change.absent, change.at_risk) == (set(), {ANA, BEN})
+
+
+def test_a_refused_reminder_keeps_the_warning(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    next_change(engine, clock)  # both are warned
+    engine.not_warned(next_change(engine, clock))  # the reminder
+    engine.here(ROOM, BEN)
+    assert next_change(engine, clock).absent == {ANA}
+
+
+def test_a_warning_refused_after_the_break_began_is_taken_back(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    next_change(engine, clock)
+    warning = next_change(engine, clock)
+    next_change(engine, clock)
+    engine.not_warned(warning)
+    change = next_change(engine, clock)
+    assert (change.absent, change.at_risk) == (set(), {ANA, BEN})
+
+
+def test_nobody_is_removed_during_a_break(engine, clock, make_timer):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA})
+    next_change(engine, clock)
+    next_change(engine, clock)  # warned
+    # The bot sleeps through a long break and a focus phase, and wakes in a break.
+    clock.now += SCHEDULE.long_break + 2 * SCHEDULE.focus
+    (change,) = engine.tick()
+    assert (change.phase.kind, change.absent) == (Kind.BREAK, set())
+    assert next_change(engine, clock).absent == {ANA}
 
 
 # Settings
@@ -293,6 +398,25 @@ def test_a_change_is_outdated_once_the_timer_moves_on(engine, clock, make_timer)
     assert not engine.is_current(second)
 
 
+def test_only_the_last_of_quick_stops_and_starts_is_current(engine, make_timer):
+    make_timer()
+    changes = []
+    for _ in range(3):  # all within the same second
+        changes += [engine.start(ROOM, {ANA}), engine.stop(ROOM)]
+    assert [engine.is_current(change) for change in changes] == [False] * 5 + [True]
+
+
+def test_the_last_stop_of_a_deleted_timer_counts_for_the_status_only(engine, make_timer):
+    changes = []
+    for _ in range(2):
+        make_timer()
+        changes += [engine.start(ROOM, {ANA}), engine.stop(ROOM)]
+        engine.delete(ROOM)
+    make_timer()
+    assert not any(engine.is_current(change) for change in changes)  # no card comes back
+    assert [engine.is_last_change(change) for change in changes] == [False] * 3 + [True]
+
+
 # Freezes, restarts and repeated events
 
 
@@ -305,6 +429,29 @@ def test_nobody_leaves_without_a_warning_even_after_a_freeze(engine, clock, make
     clock.now = change.phase.ends_at
     (change,) = engine.tick()
     assert ANA in change.absent | change.at_risk
+
+
+def answer(engine, user_id):
+    engine.here(ROOM, user_id)
+
+
+def leave_and_come_back(engine, user_id):
+    engine.leave(ROOM, user_id)
+    engine.join(ROOM, user_id, {ANA, BEN})
+
+
+@pytest.mark.parametrize("sign_of_life", [answer, leave_and_come_back])
+def test_a_sign_of_life_cancels_the_warning_even_before_a_freeze(
+    engine, clock, make_timer, sign_of_life
+):
+    make_timer(presence_rounds=1)
+    engine.start(ROOM, {ANA, BEN})
+    clock.now += SCHEDULE.focus + SCHEDULE.short_break
+    assert engine.tick()[0].at_risk == {ANA, BEN}
+    sign_of_life(engine, ANA)
+    clock.now += SCHEDULE.cycle  # two rounds later, the announcements between them missed
+    (change,) = engine.tick()
+    assert (change.absent, change.at_risk) == ({BEN}, {ANA})
 
 
 def test_a_room_whose_content_is_unknown_is_not_taken_for_empty(

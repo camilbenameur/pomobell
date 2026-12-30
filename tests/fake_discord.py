@@ -44,13 +44,14 @@ class FakeDiscord:
     commands: list[dict] = field(default_factory=list)
     bot_rights: Permissions = BOT_RIGHTS
     refuse: tuple[str, str] | None = None  # (method, start of path) answered with 403
-    hold: asyncio.Event | None = None  # new messages are answered once it is set
+    hold: asyncio.Event | None = None  # new messages and statuses are answered once it is set
     down: bool = False  # the server is unavailable when the bot connects
     overwrites: dict[int, list[dict]] = field(default_factory=dict)  # by channel
     rooms: tuple[int, ...] = (ROOM, OTHER_ROOM)
     hidden: tuple[int, ...] = ()  # channels that exist but that the bot cannot see
     voice: dict[int, int] = field(default_factory=dict)  # member -> channel
     managers: set[int] = field(default_factory=set)
+    user_limit: int = 0  # of every channel, 0 for none
 
     def __post_init__(self) -> None:
         self._ids = itertools.count(1000)
@@ -100,6 +101,8 @@ class FakeDiscord:
                 if self.hold:
                     await self.hold.wait()
                 return reply(self._message(int(channel_id), body))
+            case "PUT", ["channels", _, "voice-status"] if self.hold:
+                await self.hold.wait()
             case "POST", ["interactions", interaction_id, _, "callback"]:
                 kind = {"id": interaction_id, "type": 2, "response_message_loading": False}
                 answer = {"interaction": kind}
@@ -194,7 +197,7 @@ class FakeDiscord:
             "position": 0,
             "permission_overwrites": self.overwrites.get(channel_id, []),
             "bitrate": 64_000,
-            "user_limit": 0,
+            "user_limit": self.user_limit,
             "nsfw": False,
             "parent_id": None,
         }

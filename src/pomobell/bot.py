@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 
 import discord
 from discord import app_commands
@@ -16,6 +16,7 @@ from pomobell.commands import (
     FocusCommands,
     PomodoroCommands,
     TimerCommands,
+    can_enter,
     on_error,
     people_in,
 )
@@ -131,10 +132,11 @@ class Pomobell(discord.Client):
             return
         channel = self.get_channel(change.timer.channel_id)
         if not isinstance(channel, discord.VoiceChannel):
+            self.engine.not_warned(change)
             return
         log.info("channel %s: %s", channel.id, change.phase or "stopped")
         self._spawn(self._post_card(channel, change, card.mentions(change)))
-        self._spawn(self._ring(channel, change, lambda: self.engine.is_current(change)))
+        self._spawn(self._ring(channel, change))
         for user_id in change.absent:
             self._spawn(self._remove(channel, user_id))
 
@@ -143,9 +145,9 @@ class Pomobell(discord.Client):
         timer = self.engine.timer(channel.id)
         if timer is not None:
             phase = self.engine.phase(channel.id)
-            await self._post_card(
-                channel, Change(timer, phase, frozenset(people_in(channel))), None
-            )
+            turn = self.engine.turn(channel.id)
+            change = Change(timer, phase, frozenset(people_in(channel)), turn=turn)
+            await self._post_card(channel, change, None)
 
     async def _post_card(
         self, channel: discord.VoiceChannel, change: Change, text: str | None
@@ -153,14 +155,19 @@ class Pomobell(discord.Client):
         """A new message at the bottom of the chat, in place of the previous card."""
         async with self._cards[channel.id]:
             if not self.engine.is_current(change):
+                self.engine.not_warned(change)  # too late to post it
                 return
             buttons = Controls(change.timer)
-            message = await channel.send(
-                text,
-                embed=card.embed(change.timer, change.phase, change.people - change.absent),
-                view=buttons,
-                allowed_mentions=discord.AllowedMentions(users=True),
-            )
+            try:
+                message = await channel.send(
+                    text,
+                    embed=card.embed(change.timer, change.phase, change.people - change.absent),
+                    view=buttons,
+                    allowed_mentions=discord.AllowedMentions(users=True),
+                )
+            except Exception:
+                self.engine.not_warned(change)
+                raise
             buttons.stop()  # the view registered at startup answers: do not keep one per card
             timer = self.engine.timer(channel.id)
             if timer is None:  # deleted while the card was on its way
@@ -169,12 +176,26 @@ class Pomobell(discord.Client):
             self.engine.set_card(channel.id, message.id)
             await self._delete_card(channel, timer.card_id)
 
+    def clear_status(self, channel: discord.VoiceChannel) -> None:
+        """One last visit once the bell is turned off. Without Manage Channels, the status can
+        only be cleared from inside the room, where a silent timer no longer goes."""
+        if channel.permissions_for(channel.guild.me).manage_channels or not people_in(channel):
+            return  # the next phase updates the status, or Discord drops it with the last member
+        if not can_enter(channel):  # the other rooms would wait for a connection bound to fail
+            return
+
+        def still_silent() -> bool:
+            timer = self.engine.timer(channel.id)
+            return timer is None or not timer.chime
+
+        self._spawn(self.bell.visit(channel, None, None, still_silent))
+
     async def remove_timer(self, channel: discord.VoiceChannel) -> None:
         change = self.engine.stop(channel.id)
         timer = self.engine.timer(channel.id)
         self.engine.delete(channel.id)
         if change is not None:  # clear the status of the channel
-            self._spawn(self._ring(channel, change, lambda: self.engine.timer(channel.id) is None))
+            self._spawn(self._ring(channel, change))
         await self._delete_card(channel, timer.card_id)
 
     async def _delete_card(self, channel: discord.VoiceChannel, card_id: int | None) -> None:
@@ -183,16 +204,25 @@ class Pomobell(discord.Client):
         with contextlib.suppress(discord.NotFound):
             await channel.get_partial_message(card_id).delete()
 
-    async def _ring(
-        self, channel: discord.VoiceChannel, change: Change, still_wanted: Callable[[], bool]
-    ) -> None:
+    async def _ring(self, channel: discord.VoiceChannel, change: Change) -> None:
+        def still_wanted() -> bool:
+            # The last stop clears the status even if its timer is deleted meanwhile.
+            return self.engine.is_last_change(change) and not self._is_gone(channel)
+
         timer, phase = change.timer, change.phase
         status = card.status(timer.schedule, phase) if phase else None
         if timer.chime and change.people - change.absent:
             sound = sound_of(phase.kind) if phase else None
             await self.bell.visit(channel, sound, status, still_wanted)
-        elif channel.permissions_for(channel.guild.me).manage_channels:
-            await channel.edit(status=status)
+            return
+        async with self.bell.rooms[channel.id]:  # a visit would write its own status afterwards
+            if still_wanted() and channel.permissions_for(channel.guild.me).manage_channels:
+                await channel.edit(status=status)
+
+    def _is_gone(self, channel: discord.VoiceChannel) -> bool:
+        """False for a server that is not back yet: its channels are unknown, not deleted."""
+        guild = self.get_guild(channel.guild.id)
+        return guild is None or (not guild.unavailable and guild.get_channel(channel.id) is None)
 
     async def _remove(self, channel: discord.VoiceChannel, user_id: int) -> None:
         member = channel.guild.get_member(user_id)

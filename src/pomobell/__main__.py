@@ -33,9 +33,11 @@ def main() -> None:
     token = os.environ.get("DISCORD_TOKEN", "").strip()
     if not token:
         sys.exit("DISCORD_TOKEN is not set. See .env.example.")
+    # An empty path would be a temporary database: SQLite drops it at exit.
+    database = os.environ.get("POMOBELL_DB", "").strip() or DEFAULT_DATABASE
     discord.utils.setup_logging()
     try:
-        asyncio.run(run(token, os.environ.get("POMOBELL_DB", DEFAULT_DATABASE)))
+        asyncio.run(run(token, database))
     except discord.LoginFailure:
         sys.exit("Discord refused DISCORD_TOKEN. Reset it in the developer portal.")
     except KeyboardInterrupt:

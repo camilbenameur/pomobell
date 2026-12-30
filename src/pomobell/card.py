@@ -4,12 +4,11 @@ from collections.abc import Collection
 
 import discord
 
-from pomobell.engine import Change
+from pomobell.engine import MAX_MENTIONS, Change
 from pomobell.schedule import MINUTE, Kind, Phase, Schedule
 from pomobell.store import Timer
 
 HOUR = 60 * MINUTE
-MAX_MENTIONS = 40  # per line: two lines of mentions must fit in 2000 characters
 MAX_NAMES = 20
 COLOURS = {
     Kind.FOCUS: discord.Colour.from_rgb(214, 69, 65),
@@ -47,7 +46,9 @@ def status(schedule: Schedule, phase: Phase) -> str:
 
 def embed(timer: Timer, phase: Phase | None, people: Collection[int]) -> discord.Embed:
     if phase is None:
-        how = "Join the room or press Start." if timer.auto_start else "Press Start to begin."
+        # Only somebody who enters an empty room starts the timer.
+        starts_by_itself = timer.auto_start and not people
+        how = "Join the room or press Start." if starts_by_itself else "Press Start to begin."
         return discord.Embed(
             title="Timer stopped", description=f"{describe(timer.schedule)}\n{how}"
         )

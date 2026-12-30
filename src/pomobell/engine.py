@@ -8,8 +8,10 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 
-from pomobell.schedule import Phase
+from pomobell.schedule import Kind, Phase
 from pomobell.store import DAY, Store, Timer
+
+MAX_MENTIONS = 40  # per line: two lines of mentions must fit in 2000 characters
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +21,7 @@ class Change:
     people: frozenset[int] = frozenset()  # in the room
     at_risk: frozenset[int] = frozenset()  # leave at the next focus phase without a sign of life
     absent: frozenset[int] = frozenset()  # to be removed from the room now
+    turn: int = 0  # rank among the changes of this room
 
 
 @dataclass(slots=True)
@@ -27,7 +30,8 @@ class Occupancy:
 
     credited_at: dict[int, int] = field(default_factory=dict)  # focus time is stored up to there
     seen_in: dict[int, int] = field(default_factory=dict)  # round of the last sign of life
-    warned: frozenset[int] = frozenset()  # told in the last announcement that they may leave
+    warned: frozenset[int] = frozenset()  # told at a focus phase that they may leave
+    warned_by: int = 0  # number of that phase
     known: bool = True  # False from the start of the bot until Discord tells who is there
 
 
@@ -37,6 +41,9 @@ class Engine:
         self._clock = clock
         self._timers = {timer.channel_id: timer for timer in store.timers()}
         self._rooms = {channel_id: Occupancy(known=False) for channel_id in self._timers}
+        # By room, and kept when a timer is deleted: the rank never goes back.
+        self._turns: dict[int, int] = {}  # of the last change or new timer, for the cards
+        self._changes: dict[int, int] = {}  # of the last change, for the channel status
 
     def now(self) -> int:
         return int(self._clock())
@@ -48,12 +55,21 @@ class Engine:
         return list(self._timers.values())
 
     def is_current(self, change: Change) -> bool:
-        """False once the timer has moved on, or is gone."""
-        timer = self._timers.get(change.timer.channel_id)
-        return timer is not None and (timer.started_at, timer.announced) == (
-            change.timer.started_at,
-            change.timer.announced,
-        )
+        """False once a later change or timer has replaced it, or while the room has no timer."""
+        channel_id = change.timer.channel_id
+        return channel_id in self._timers and self.turn(channel_id) == change.turn
+
+    def is_last_change(self, change: Change) -> bool:
+        """True until a stop, a start or a phase replaces it, even once its timer is deleted."""
+        return self._changes.get(change.timer.channel_id, 0) == change.turn
+
+    def turn(self, channel_id: int) -> int:
+        """The rank of the last change or new timer of this room."""
+        return self._turns.get(channel_id, 0)
+
+    def _next_turn(self, channel_id: int) -> int:
+        self._turns[channel_id] = self._changes[channel_id] = self.turn(channel_id) + 1
+        return self._turns[channel_id]
 
     def phase(self, channel_id: int) -> Phase | None:
         timer = self._timers.get(channel_id)
@@ -84,6 +100,8 @@ class Engine:
             raise ValueError("this channel already has a timer")
         self._save(timer)
         self._rooms[timer.channel_id] = Occupancy()
+        # No card of an earlier timer comes back. Its last stop still clears the status.
+        self._turns[timer.channel_id] = self.turn(timer.channel_id) + 1
 
     def edit(self, channel_id: int, **settings: object) -> Change | None:
         """Change the settings. New durations restart a running timer at its first focus phase."""
@@ -169,6 +187,7 @@ class Engine:
         self._credit(self._timers[channel_id], self.now(), user_id)
         room.credited_at.pop(user_id, None)
         room.seen_in.pop(user_id, None)
+        room.warned -= {user_id}
 
     def here(self, channel_id: int, user_id: int) -> bool:
         """Record a sign of life. False if there is nothing to record."""
@@ -176,7 +195,18 @@ class Engine:
         if phase is None or user_id not in room.seen_in:
             return False
         room.seen_in[user_id] = phase.round
+        room.warned -= {user_id}  # a new warning is due before any removal
         return True
+
+    def not_warned(self, change: Change) -> None:
+        """The announcement did not reach the room: nobody may be removed because of it."""
+        timer = self._timers.get(change.timer.channel_id)
+        if timer is None or timer.started_at != change.timer.started_at:
+            return
+        room = self._rooms[timer.channel_id]
+        # A lost reminder takes nothing back, a lost warning does even after the break began.
+        if room.warned_by == change.timer.announced:
+            room.warned -= change.at_risk
 
     # Internals
 
@@ -190,7 +220,8 @@ class Engine:
         self._rooms[timer.channel_id] = Occupancy()
         for user_id in people:
             self._enter(timer, user_id)
-        return Change(timer, timer.phase_at(self.now()), frozenset(people))
+        turn = self._next_turn(timer.channel_id)
+        return Change(timer, timer.phase_at(self.now()), frozenset(people), turn=turn)
 
     def _end(self, timer: Timer, absent: frozenset[int]) -> Change:
         self._credit(timer, self.now())
@@ -198,24 +229,33 @@ class Engine:
         self._rooms[timer.channel_id] = Occupancy()
         timer = replace(timer, started_at=None)
         self._save(timer)
-        return Change(timer, None, people, absent=absent)
+        turn = self._next_turn(timer.channel_id)
+        return Change(timer, None, people, absent=absent, turn=turn)
 
     def _advance(self, timer: Timer, phase: Phase, now: int) -> Change:
         room = self._rooms[timer.channel_id]
         absent = at_risk = frozenset()
         if timer.presence_rounds > 0:
             limit = phase.round - timer.presence_rounds
-            absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
-            at_risk = frozenset(u for u, seen_in in room.seen_in.items() if seen_in <= limit)
-            at_risk -= absent
+            silent = {u for u, seen_in in room.seen_in.items() if seen_in <= limit}
+            if phase.kind is Kind.FOCUS:
+                absent = frozenset(u for u in room.warned if room.seen_in.get(u, limit) < limit)
+                # Only those the announcement can mention are warned, the longest silent first.
+                waiting = sorted(silent - absent, key=lambda u: (room.seen_in[u], u))
+                at_risk = frozenset(waiting[:MAX_MENTIONS])
+            else:  # a reminder: a first warning here would leave them the break only
+                at_risk = room.warned & silent
         room.warned = at_risk
+        if phase.kind is Kind.FOCUS:
+            room.warned_by = phase.number
         people = frozenset(room.credited_at)
         if people == absent:  # nobody left, or nobody at all
             return self._end(timer, absent)
         self._credit(timer, now)
         timer = replace(timer, announced=phase.number)
         self._save(timer)
-        return Change(timer, phase, people, at_risk, absent)
+        turn = self._next_turn(timer.channel_id)
+        return Change(timer, phase, people, at_risk, absent, turn)
 
     def _enter(self, timer: Timer, user_id: int) -> None:
         room, now = self._rooms[timer.channel_id], self.now()

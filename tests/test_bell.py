@@ -31,6 +31,7 @@ class Room:
     """A voice channel that writes down what is done to it."""
 
     def __init__(self, server: int = 1, encrypted_after: float = 0) -> None:
+        self.id = id(self)
         self.guild = SimpleNamespace(id=server)
         self.log: list[str] = []
         self.encrypted_after = encrypted_after
