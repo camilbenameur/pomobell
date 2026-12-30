@@ -163,6 +163,107 @@ async def test_a_silent_member_is_warned_then_removed(online, clock: Clock):
         assert bot.engine.timer(ROOM).running
 
 
+@asynchronous
+async def test_nobody_is_removed_when_the_warning_was_not_posted(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        discord.refuse = ("POST", f"/channels/{ROOM}/messages")
+        for minutes, count in [(25, 3), (5, 4), (25, 5)]:
+            clock.now += minutes * MINUTE
+            await eventually(lambda count=count: len(discord.cards()) == count)
+            await eventually(lambda: not bot._cards[ROOM].locked())  # the refusal has come back
+        discord.refuse = None
+        clock.now += 5 * MINUTE
+        await eventually(lambda: len(discord.cards()) == 6)
+        assert "Still there?" in discord.cards()[-1]["content"]
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
+async def next_card(bot, discord: FakeDiscord, clock, minutes: int, *, refused=False) -> str:
+    """Move to the next phase and return the text above its card."""
+    count = len(discord.cards())
+    discord.refuse = ("POST", f"/channels/{ROOM}/messages") if refused else None
+    clock.now += minutes * MINUTE
+    await eventually(lambda: len(discord.cards()) > count)
+    await eventually(lambda: not bot._cards[ROOM].locked())  # the answer has come back
+    return discord.cards()[-1]["content"]
+
+
+@asynchronous
+async def test_a_refused_warning_gives_a_whole_round_from_the_next_one(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await next_card(bot, discord, clock, 25)
+        await next_card(bot, discord, clock, 5, refused=True)  # the first warning
+        assert "Still there?" not in await next_card(bot, discord, clock, 25)
+        assert "Still there?" in await next_card(bot, discord, clock, 5)
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
+@asynchronous
+async def test_a_refused_reminder_keeps_the_warning(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await next_card(bot, discord, clock, 25)
+        assert "Still there?" in await next_card(bot, discord, clock, 5)
+        await next_card(bot, discord, clock, 25, refused=True)  # the reminder
+        discord.refuse = None
+        clock.now += 5 * MINUTE
+        await eventually(lambda: len(discord.sent("PATCH", f"/guilds/{SERVER}/members/")) == 2)
+
+
+@asynchronous
+async def test_a_warning_dropped_behind_a_slow_card_removes_nobody(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        discord.hold = asyncio.Event()
+        clock.now += 25 * MINUTE  # the card of this break is slow to be answered
+        await eventually(lambda: len(discord.cards()) == 3)
+        for minutes, number in [(5, 2), (25, 3)]:  # the warning waits, then it is too late
+            clock.now += minutes * MINUTE
+            await eventually(lambda number=number: bot.engine.timer(ROOM).announced == number)
+        discord.hold.set()
+        await eventually(lambda: len(discord.cards()) == 4)
+        await eventually(lambda: not bot._cards[ROOM].locked())
+        text = await next_card(bot, discord, clock, 5)
+        assert bot.engine.timer(ROOM).running  # a removal of everybody would have stopped it
+        assert "Still there?" in text
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
+@asynchronous
+async def test_a_warning_for_a_room_out_of_the_cache_removes_nobody(
+    online, clock: Clock, monkeypatch
+):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await next_card(bot, discord, clock, 25)
+        with monkeypatch.context() as patch:
+            patch.setattr(bot, "get_channel", lambda _: None)
+            clock.now += 5 * MINUTE  # the warning
+            await eventually(lambda: bot.engine.timer(ROOM).announced == 2)
+        await next_card(bot, discord, clock, 25)
+        text = await next_card(bot, discord, clock, 5)
+        assert bot.engine.timer(ROOM).running
+        assert "Still there?" in text
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
 # Rights
 
 
@@ -204,6 +305,36 @@ async def test_the_timer_belongs_to_the_people_in_the_room(online):
         await discord.click(BEN, "stop")
         await eventually(lambda: len(discord.answers()) == 3)
         assert bot.engine.timer(ROOM).running
+
+
+@asynchronous
+async def test_a_manager_runs_a_timer_from_outside_the_room(online):
+    discord = library(voice={ANA: ROOM, MANAGER: OTHER_ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord)
+        await discord.command(BEN, "pomodoro start", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert discord.answers()[-1] == f"Join <#{ROOM}> first."
+        await discord.command(MANAGER, "pomodoro start", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 3)
+        assert discord.answers()[-1] == f"Timer started in <#{ROOM}>."
+        assert bot.engine.timer(ROOM).running
+        await discord.command(MANAGER, "pomodoro stop", room=ROOM)
+        await eventually(lambda: len(discord.answers()) == 4)
+        assert discord.answers()[-1] == f"Timer stopped in <#{ROOM}>."
+        assert not bot.engine.timer(ROOM).running
+
+
+@asynchronous
+async def test_a_silent_timer_needs_connect_for_its_card(online):
+    deny = str(Permissions(connect=True).value)
+    the_bot = {"id": str(BOT), "type": 1, "allow": "0", "deny": deny}
+    discord = library(overwrites={ROOM: [the_bot]})
+    async with online(discord) as bot:
+        await discord.command(MANAGER, "timer create", chime=False, room=ROOM)
+        await eventually(discord.answers)
+        assert discord.answers()[-1].endswith(": Connect.")
+        assert bot.engine.timers() == []
 
 
 @asynchronous
@@ -399,6 +530,21 @@ async def test_the_bot_does_not_count_as_somebody_in_the_room(online):
         await discord.command(MANAGER, "pomodoro show", room=ROOM)
         await eventually(lambda: len(discord.sent("POST", "/interactions/")) == 2)
         assert not bot.engine.timer(ROOM).running
+
+
+@asynchronous
+async def test_an_empty_week_is_not_an_empty_history(online, clock: Clock):
+    discord = library()
+    async with online(discord) as bot:
+        bot.engine._store.add_focus(SERVER, ANA, clock.now, 60)
+        clock.now += 7 * 24 * 60 * MINUTE
+        await discord.command(BEN, "focus leaderboard")
+        await eventually(discord.answers)
+        assert discord.answers()[-1] == "Nobody has focused in the last 7 days. Try `all_time`."
+        bot.engine.forget_member(SERVER, ANA)
+        await discord.command(BEN, "focus leaderboard", all_time=True)
+        await eventually(lambda: len(discord.answers()) == 2)
+        assert discord.answers()[-1] == "Nobody has focused yet."
 
 
 # Outages, races and hidden rooms

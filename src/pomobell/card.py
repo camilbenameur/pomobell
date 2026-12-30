@@ -46,7 +46,9 @@ def status(schedule: Schedule, phase: Phase) -> str:
 
 def embed(timer: Timer, phase: Phase | None, people: Collection[int]) -> discord.Embed:
     if phase is None:
-        how = "Join the room or press Start." if timer.auto_start else "Press Start to begin."
+        # Only somebody who enters an empty room starts the timer.
+        starts_by_itself = timer.auto_start and not people
+        how = "Join the room or press Start." if starts_by_itself else "Press Start to begin."
         return discord.Embed(
             title="Timer stopped", description=f"{describe(timer.schedule)}\n{how}"
         )

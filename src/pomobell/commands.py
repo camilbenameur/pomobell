@@ -108,9 +108,9 @@ def require_occupant(interaction: Interaction, room: discord.VoiceChannel) -> No
 
 
 def require_bot_rights(room: discord.VoiceChannel, timer: Timer) -> None:
-    needed = ["view_channel", "send_messages", "embed_links"]
+    needed = ["view_channel", "connect", "send_messages", "embed_links"]
     if timer.chime:
-        needed += ["connect", "speak", "set_voice_channel_status"]
+        needed += ["speak", "set_voice_channel_status"]
     # For the presence check, and for the bell to get into a room that is full.
     if timer.presence_rounds > 0 or (timer.chime and room.user_limit):
         needed.append("move_members")
@@ -292,15 +292,21 @@ class PomodoroCommands(app_commands.Group):
     def __init__(self) -> None:
         super().__init__(name="pomodoro", description="Use the timer of the room you are in")
 
-    @app_commands.command(name="start", description="Start the timer of your room")
-    async def start_(self, interaction: Interaction) -> None:
-        room = pick_room(interaction, None)
+    @app_commands.command(name="start", description="Start the timer of a room")
+    @app_commands.describe(room=SETTINGS["room"])
+    async def start_(
+        self, interaction: Interaction, room: discord.VoiceChannel | None = None
+    ) -> None:
+        room = pick_room(interaction, room)
         start(interaction, room)
         await answer(interaction, f"Timer started in {room.mention}.")
 
-    @app_commands.command(name="stop", description="Stop the timer of your room")
-    async def stop_(self, interaction: Interaction) -> None:
-        room = pick_room(interaction, None)
+    @app_commands.command(name="stop", description="Stop the timer of a room")
+    @app_commands.describe(room=SETTINGS["room"])
+    async def stop_(
+        self, interaction: Interaction, room: discord.VoiceChannel | None = None
+    ) -> None:
+        room = pick_room(interaction, room)
         stop(interaction, room)
         await answer(interaction, f"Timer stopped in {room.mention}.")
 
@@ -340,7 +346,9 @@ class FocusCommands(app_commands.Group):
         days = None if all_time else WEEK_DAYS
         ranking = interaction.client.engine.leaderboard(interaction.guild_id, days)
         if not ranking:
-            raise Refusal("Nobody has focused yet.")
+            if all_time:
+                raise Refusal("Nobody has focused yet.")
+            raise Refusal(f"Nobody has focused in the last {WEEK_DAYS} days. Try `all_time`.")
         lines = [
             f"{rank}. <@{user_id}> {card.duration(seconds)}"
             for rank, (user_id, seconds) in enumerate(ranking, start=1)

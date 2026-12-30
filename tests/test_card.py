@@ -44,6 +44,19 @@ def test_the_card_tells_the_phase_and_the_next_one(minute, title, following):
     assert (shown.title, shown.fields[0].value) == (title, following)
 
 
+@pytest.mark.parametrize(
+    ("auto_start", "people", "how"),
+    [
+        (True, set(), "Join the room or press Start."),
+        (True, {7}, "Press Start to begin."),
+        (False, set(), "Press Start to begin."),
+    ],
+)
+def test_the_stopped_card_tells_how_to_start(auto_start, people, how):
+    stopped = Timer(1, 2, Schedule(), auto_start=auto_start)
+    assert card.embed(stopped, None, people).description.endswith(f"\n{how}")
+
+
 def test_a_full_room_fits_in_discord_limits():
     phase = RUNNING.phase_at(1500)
     half = frozenset(sorted(CROWD)[:50])
