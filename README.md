@@ -13,7 +13,7 @@
 
 ## Run it
 
-You need a Discord application and [uv](https://docs.astral.sh/uv/), which downloads Python 3.14 if it is missing. FFmpeg is not needed.
+You need a Discord application and [uv](https://docs.astral.sh/uv/), which downloads Python 3.14 if it is missing (if yours may not, add `--python 3.12` or `--python 3.13`, whichever you have, after each `uv run`). FFmpeg is not needed.
 
 1. In the [developer portal](https://discord.com/developers/applications), create an application, then copy the token from **Bot > Reset Token**.
 2. Get the code:
