@@ -221,6 +221,49 @@ async def test_a_refused_reminder_keeps_the_warning(online, clock: Clock):
         await eventually(lambda: len(discord.sent("PATCH", f"/guilds/{SERVER}/members/")) == 2)
 
 
+@asynchronous
+async def test_a_warning_dropped_behind_a_slow_card_removes_nobody(online, clock: Clock):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        discord.hold = asyncio.Event()
+        clock.now += 25 * MINUTE  # the card of this break is slow to be answered
+        await eventually(lambda: len(discord.cards()) == 3)
+        for minutes, number in [(5, 2), (25, 3)]:  # the warning waits, then it is too late
+            clock.now += minutes * MINUTE
+            await eventually(lambda number=number: bot.engine.timer(ROOM).announced == number)
+        discord.hold.set()
+        await eventually(lambda: len(discord.cards()) == 4)
+        await eventually(lambda: not bot._cards[ROOM].locked())
+        text = await next_card(bot, discord, clock, 5)
+        assert bot.engine.timer(ROOM).running  # a removal of everybody would have stopped it
+        assert "Still there?" in text
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
+@asynchronous
+async def test_a_warning_for_a_room_out_of_the_cache_removes_nobody(
+    online, clock: Clock, monkeypatch
+):
+    discord = library(voice={ANA: ROOM, BEN: ROOM})
+    async with online(discord) as bot:
+        await create_timer(discord, presence_rounds=1)
+        await discord.click(ANA, "start")
+        await eventually(lambda: len(discord.cards()) == 2)
+        await next_card(bot, discord, clock, 25)
+        with monkeypatch.context() as patch:
+            patch.setattr(bot, "get_channel", lambda _: None)
+            clock.now += 5 * MINUTE  # the warning
+            await eventually(lambda: bot.engine.timer(ROOM).announced == 2)
+        await next_card(bot, discord, clock, 25)
+        text = await next_card(bot, discord, clock, 5)
+        assert bot.engine.timer(ROOM).running
+        assert "Still there?" in text
+        assert discord.sent("PATCH", f"/guilds/{SERVER}/members/") == []
+
+
 # Rights
 
 

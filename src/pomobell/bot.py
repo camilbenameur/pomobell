@@ -131,6 +131,7 @@ class Pomobell(discord.Client):
             return
         channel = self.get_channel(change.timer.channel_id)
         if not isinstance(channel, discord.VoiceChannel):
+            self.engine.not_warned(change)
             return
         log.info("channel %s: %s", channel.id, change.phase or "stopped")
         self._spawn(self._post_card(channel, change, card.mentions(change)))
@@ -153,6 +154,7 @@ class Pomobell(discord.Client):
         """A new message at the bottom of the chat, in place of the previous card."""
         async with self._cards[channel.id]:
             if not self.engine.is_current(change):
+                self.engine.not_warned(change)  # too late to post it
                 return
             buttons = Controls(change.timer)
             try:
